@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -55,8 +55,11 @@ export class AdminService {
   }
 
   async setCourseApproval(id: number, decision: 'approved' | 'rejected') {
-    const course = await this.prisma.course.findUnique({ where: { id } });
+    const course = await this.prisma.course.findUnique({ where: { id }, select: { id: true, categoryId: true } });
     if (!course) throw new NotFoundException('Course not found');
+    if (decision === 'approved' && !course.categoryId) {
+      throw new BadRequestException('Assign a category to this course before approving it');
+    }
     // Approving a course also flips it live; rejecting sends it back to draft.
     return this.prisma.course.update({
       where: { id },

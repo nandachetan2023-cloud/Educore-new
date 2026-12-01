@@ -63,6 +63,7 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
     try {
       await api(`/cart/${course.id}`, { method: 'POST' });
       setMsg('Added to cart!');
+      router.push('/cart');
     } catch (e) {
       setMsg(e instanceof ApiError ? e.message : 'Something went wrong');
     } finally {

@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:cov": "jest --coverage"
+    "test:cov": "jest --coverage",
+    "postinstall": "node ../../scripts/patch-next-registry.cjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.0.0",

@@ -47,7 +47,7 @@ const TYPE_OPTIONS = [
   { key: 'article', icon: '▤', label: 'Article', fileType: 'doc', storage: 'external_link', lessonType: 'lesson' as const },
   { key: 'pdf', icon: '▧', label: 'PDF', fileType: 'pdf', storage: 'upload', lessonType: 'lesson' as const },
   { key: 'audio', icon: '♫', label: 'Audio', fileType: 'audio', storage: 'upload', lessonType: 'lesson' as const },
-  { key: 'quiz', icon: '☷', label: 'Quiz', fileType: 'doc', storage: 'external_link', lessonType: 'lesson' as const },
+  { key: 'quiz', icon: '☷', label: 'Quiz', fileType: 'quiz', storage: 'external_link', lessonType: 'lesson' as const },
   { key: 'assignment', icon: '▣', label: 'Assignment', fileType: 'doc', storage: 'external_link', lessonType: 'lesson' as const },
   { key: 'live', icon: '◉', label: 'Live Class', fileType: 'video', storage: 'youtube', lessonType: 'live' as const },
   { key: 'scorm', icon: '♧', label: 'SCORM', fileType: 'file', storage: 'upload', lessonType: 'lesson' as const },
@@ -61,6 +61,7 @@ const LESSON_ICON: Record<string, string> = {
   audio: '♫',
   pdf: '▧',
   doc: '▤',
+  quiz: '☷',
   file: '♧',
 };
 
@@ -142,6 +143,7 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
   const [aiOpen, setAiOpen] = useState(false);
   const [aiTopic, setAiTopic] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiPreview, setAiPreview] = useState<{ modules: { title: string; lessons: { title: string }[] }[] } | null>(null);
   const [dragItem, setDragItem] = useState<{ type: 'section' | 'lesson'; id: number } | null>(null);
   const [dropHint, setDropHint] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -407,6 +409,9 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
       return;
     }
     quickAddLesson(target, { fileType: tile.fileType, storage: tile.storage, lessonType: tile.lessonType, title: `New ${tile.label}` }, true);
+    if (tile.key === 'pdf' || tile.key === 'audio' || tile.key === 'scorm') setActiveTab('resources');
+    else if (tile.key === 'article' || tile.key === 'quiz' || tile.key === 'assignment' || tile.key === 'embed') setActiveTab('content');
+    else setActiveTab('settings');
   };
 
   const createQuiz = () => {
@@ -463,6 +468,7 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
     if (l.fileType === 'pdf') return 'pdf';
     if (l.fileType === 'audio') return 'audio';
     if (l.fileType === 'file') return 'scorm';
+    if (l.fileType === 'quiz') return 'quiz';
     if (l.fileType === 'doc') return l.storage === 'external_link' ? 'article' : 'assignment';
     return 'video';
   };
@@ -576,9 +582,24 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
     }
   };
 
-  const generateOutline = async () => {
+  const previewOutline = async () => {
     const topic = (aiTopic.trim() || course?.title || '').trim();
     if (!topic) { setErr('Tell me what the course is about first.'); return; }
+    setErr(null);
+    setAiBusy(true);
+    try {
+      const res = await api<{ modules: { title: string; lessons: { title: string }[] }[] }>(`/courses/${courseId}/preview-outline`, { method: 'POST', body: JSON.stringify({ topic }) });
+      setAiPreview(res);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Could not build the outline preview');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+  const applyOutline = async () => {
+    const topic = (aiTopic.trim() || course?.title || '').trim();
+    if (!topic) { setErr('Tell me what the course is about first.'); return; }
+    if (!confirm(`Insert this AI outline into the course? This adds ${aiPreview?.modules.length ?? 0} sections.`)) return;
     setErr(null);
     setAiBusy(true);
     try {
@@ -589,6 +610,7 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
       setToast(`AI outline added — ${res.sections} sections, ${res.lessons} lessons`);
       setAiOpen(false);
       setAiTopic('');
+      setAiPreview(null);
       load();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Could not generate the outline');
@@ -596,10 +618,15 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
       setAiBusy(false);
     }
   };
+  const generateOutline = previewOutline;
 
   const confirmPublish = async () => {
     setPublishOpen(false);
     setErr(null);
+    if (!settings.categoryId) {
+      setErr('Choose a category in Settings before submitting for review.');
+      return;
+    }
     setBusy(true);
     try {
       await api(`/courses/${courseId}/submit`, { method: 'POST' });
@@ -736,11 +763,30 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
 
           {/* AI outline generator */}
           {aiOpen && (
-            <div className="ai-panel">
-              <span style={{ fontSize: 20 }}>✨</span>
-              <input className="field" autoFocus placeholder={course?.title ? `Topic — e.g. ${course.title}` : 'Topic — e.g. Python for Data Science'} value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), generateOutline())} style={{ flex: 1 }} />
-              <button className="btn primary" onClick={generateOutline} disabled={aiBusy}>{aiBusy ? <span className="spin" /> : 'Generate'}</button>
-              <button className="btn" onClick={() => setAiOpen(false)}>✕</button>
+            <div className="ai-panel" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <span style={{ fontSize: 20 }}>✨</span>
+                <input className="field" autoFocus placeholder={course?.title ? `Topic — e.g. ${course.title}` : 'Topic — e.g. Python for Data Science'} value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), previewOutline())} style={{ flex: 1 }} />
+                <button className="btn primary" onClick={previewOutline} disabled={aiBusy}>{aiBusy ? <span className="spin" /> : 'Preview'}</button>
+                <button className="btn" onClick={() => { setAiOpen(false); setAiPreview(null); }}>✕</button>
+              </div>
+              {aiPreview && (
+                <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, background: '#fff', maxHeight: 260, overflowY: 'auto', fontSize: 13 }}>
+                  <strong style={{ display: 'block', marginBottom: 6 }}>Preview — {aiPreview.modules.length} sections</strong>
+                  {aiPreview.modules.map((m, i) => (
+                    <div key={i} style={{ marginBottom: 8 }}>
+                      <div style={{ fontWeight: 700 }}>{i + 1}. {m.title}</div>
+                      <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                        {m.lessons.map((l, j) => <li key={j}>{l.title}</li>)}
+                      </ul>
+                    </div>
+                  ))}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+                    <button className="btn" onClick={() => setAiPreview(null)}>Discard</button>
+                    <button className="btn primary" onClick={applyOutline} disabled={aiBusy}>{aiBusy ? <span className="spin" /> : 'Apply outline'}</button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -955,7 +1001,7 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
                   <div className="panel-head"><h2>Course Settings</h2><span className="subtle">Categories, pricing and learner access</span></div>
                   <div className="form-row">
                     <div>
-                      <label htmlFor="categoryId">Category</label>
+                      <label htmlFor="categoryId">Category (required for publishing)</label>
                       <select id="categoryId" className="field" value={settings.categoryId} onChange={(e) => setSettings((s) => ({ ...s, categoryId: e.target.value }))}>
                         <option value="">Select…</option>
                         {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -1120,15 +1166,63 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
                     <div>
                       <label htmlFor="duration">Duration</label>
                       <input id="duration" className="field" placeholder="e.g. 8:20" value={selected.duration} onChange={(e) => patchSelected({ duration: e.target.value })} />
-                      <label htmlFor="storage">Source</label>
-                      <select id="storage" className="field" value={selected.storage || 'upload'} onChange={(e) => patchSelected({ storage: e.target.value })}>
-                        <option value="youtube">YouTube</option>
-                        <option value="vimeo">Vimeo</option>
-                        <option value="upload">Uploaded file URL</option>
-                        <option value="external_link">External link</option>
-                      </select>
-                      <label htmlFor="filePath">URL / ID</label>
-                      <input id="filePath" className="field" value={selected.filePath} placeholder={selected.storage === 'youtube' ? 'https://www.youtube.com/watch?v=…' : 'https://…'} onChange={(e) => patchSelected({ filePath: e.target.value })} />
+
+                      {(lessonTypeOf(selected) === 'video') && (
+                        <>
+                          <label htmlFor="storage">Source</label>
+                          <select id="storage" className="field" value={selected.storage || 'upload'} onChange={(e) => patchSelected({ storage: e.target.value })}>
+                            <option value="youtube">YouTube</option>
+                            <option value="vimeo">Vimeo</option>
+                            <option value="upload">Uploaded file URL</option>
+                            <option value="external_link">External link</option>
+                          </select>
+                          <label htmlFor="filePath">URL / ID</label>
+                          <input id="filePath" className="field" value={selected.filePath} placeholder={selected.storage === 'youtube' ? 'https://www.youtube.com/watch?v=…' : 'https://…'} onChange={(e) => patchSelected({ filePath: e.target.value })} />
+                        </>
+                      )}
+
+                      {lessonTypeOf(selected) === 'article' && (
+                        <>
+                          <label htmlFor="articleContent">Article content</label>
+                          <textarea id="articleContent" className="notes" rows={8} value={selected.filePath} placeholder="Write your article content (Markdown supported)…" onChange={(e) => patchSelected({ filePath: e.target.value, storage: 'external_link', fileType: 'doc' })} />
+                        </>
+                      )}
+
+                      {(lessonTypeOf(selected) === 'pdf' || lessonTypeOf(selected) === 'audio' || lessonTypeOf(selected) === 'scorm') && (
+                        <>
+                          <label>Upload file</label>
+                          <p className="muted-note" style={{ marginBottom: 8 }}>Use the Resources tab to upload the {lessonTypeOf(selected).toUpperCase()} file. You can also paste a direct URL below.</p>
+                          <input id="filePath" className="field" value={selected.filePath} placeholder="https://…" onChange={(e) => patchSelected({ filePath: e.target.value, storage: 'upload' })} />
+                        </>
+                      )}
+
+                      {lessonTypeOf(selected) === 'quiz' && (
+                        <>
+                          <label htmlFor="quizContent">Quiz questions (JSON)</label>
+                          <textarea id="quizContent" className="notes" rows={8} value={selected.filePath} placeholder='[{"q":"Question?","options":["A","B"],"answer":0}]' onChange={(e) => patchSelected({ filePath: e.target.value, storage: 'external_link', fileType: 'quiz' })} />
+                        </>
+                      )}
+
+                      {lessonTypeOf(selected) === 'assignment' && (
+                        <>
+                          <label htmlFor="assignmentBrief">Assignment brief</label>
+                          <textarea id="assignmentBrief" className="notes" rows={6} value={selected.description ?? ''} placeholder="Describe the assignment requirements…" onChange={(e) => patchSelected({ description: e.target.value })} />
+                          <label htmlFor="assignmentUrl">Submission / reference URL (optional)</label>
+                          <input id="assignmentUrl" className="field" value={selected.filePath} placeholder="https://…" onChange={(e) => patchSelected({ filePath: e.target.value, storage: 'external_link' })} />
+                        </>
+                      )}
+
+                      {lessonTypeOf(selected) === 'live' && (
+                        <>
+                          <label htmlFor="liveUrl">Meeting / stream URL</label>
+                          <input id="liveUrl" className="field" value={selected.filePath} placeholder="https://meet.google.com/… or Zoom link" onChange={(e) => patchSelected({ filePath: e.target.value, storage: 'external_link' })} />
+                          <label htmlFor="liveTime">Scheduled time (optional)</label>
+                          <input id="liveTime" className="field" value={selected.description ?? ''} placeholder="e.g. 2025-01-15 18:00 IST" onChange={(e) => patchSelected({ description: e.target.value })} />
+                        </>
+                      )}
+
+
+
                       <p className="muted-note" style={{ marginTop: 10 }}>Learner access: this lesson is {selected.isPreview ? 'FREE for everyone' : 'only visible to enrolled learners'}. Toggle "Free preview" in the Content tab to change it.</p>
                     </div>
                   )}

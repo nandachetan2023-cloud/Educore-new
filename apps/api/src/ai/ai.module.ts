@@ -182,12 +182,46 @@ class AiService {
 
     return { ok: true, sections: sectionCount, lessons: lessonCount };
   }
+
+  async previewOutline(instructorId: number, courseId: number, topic: string) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      select: { instructorId: true },
+    });
+    if (!course) throw new NotFoundException('Course not found');
+    if (course.instructorId !== instructorId) throw new ForbiddenException('You do not own this course');
+
+    const outline = await this.outlineFor(topic);
+    const modules = outline.modules
+      .filter((m) => m?.title?.trim())
+      .slice(0, MAX_SECTIONS)
+      .map((m) => ({
+        title: m.title.trim(),
+        lessons: (Array.isArray(m.lessons) ? m.lessons : [])
+          .filter((l) => l?.title?.trim())
+          .slice(0, MAX_LESSONS_PER_SECTION)
+          .map((l) => ({ title: l.title.trim() })),
+      }))
+      .filter((m) => m.lessons.length > 0);
+    if (modules.length === 0) throw new BadRequestException('Could not build an outline for that topic — try rephrasing it.');
+    return { modules };
+  }
 }
 
 @ApiTags('ai')
 @Controller()
 class AiController {
   constructor(private ai: AiService) {}
+
+  @Roles(Principal.INSTRUCTOR)
+  @Post('courses/:id/preview-outline')
+  preview(
+    @CurrentUser('sub') instructorId: number,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: GenerateOutlineDto,
+  ) {
+    return this.ai.previewOutline(instructorId, id, dto.topic);
+  }
 
   @Roles(Principal.INSTRUCTOR)
   @Post('courses/:id/generate-outline')

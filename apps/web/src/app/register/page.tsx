@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
 import { api, tokenStore, ApiError } from '@/lib/api';
 import { useAuth, useBranding } from '@/lib/providers';
@@ -10,9 +10,14 @@ import { AuthShell, SecureBadges, SocialButtons } from '@/components/auth-panel'
 
 export default function RegisterPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const branding = useBranding();
   const { refresh } = useAuth();
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'student' as 'student' | 'instructor' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', password: '', role: 'student' as 'student' | 'instructor' });
+  useEffect(() => {
+    const r = searchParams.get('role');
+    if (r === 'instructor') setForm((f) => ({ ...f, role: 'instructor' }));
+  }, [searchParams]);
   const [confirm, setConfirm] = useState('');
   const [terms, setTerms] = useState(false);
   const [showPw, setShowPw] = useState(false);
@@ -51,21 +56,25 @@ export default function RegisterPage() {
 
   return (
     <AuthShell>
-      <h1 className="font-display text-4xl font-semibold tracking-tight text-ink">Create your account</h1>
-      <p className="mt-2 text-[15px] text-muted">Start learning on {branding?.name ?? 'EduCore'} today.</p>
+      <div className="space-y-1">
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">Create your account</h1>
+        <p className="text-[15px] leading-relaxed text-muted">Start learning on {branding?.name ?? 'EduCore'} today.</p>
+      </div>
 
-      <div className="mt-7">
+      <div className="mt-8">
         <SocialButtons role={form.role} />
       </div>
 
-      <div className="grid grid-cols-2 gap-2 rounded-xl bg-surface p-1">
+      <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl bg-surface p-1" role="tablist" aria-label="Account type">
         {(['student', 'instructor'] as const).map((r) => (
           <button
             key={r}
             type="button"
+            role="tab"
+            aria-selected={form.role === r}
             onClick={() => set('role', r)}
-            className={`rounded-lg py-2 text-sm font-semibold capitalize transition ${
-              form.role === r ? 'bg-card text-ink shadow' : 'text-muted hover:text-ink'
+            className={`rounded-lg py-2.5 text-sm font-semibold capitalize transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
+              form.role === r ? 'bg-card text-ink shadow-sm' : 'text-muted hover:text-ink'
             }`}
           >
             {r === 'student' ? 'Learn' : 'Teach'}
@@ -73,36 +82,88 @@ export default function RegisterPage() {
         ))}
       </div>
 
-      <form onSubmit={submit} className="mt-5 space-y-4">
+      <form onSubmit={submit} className="mt-6 space-y-5">
         <div>
-          <label className="label">Full name</label>
+          <label htmlFor="name" className="label">Full name</label>
           <div className="relative">
-            <User className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-            <input required placeholder="John Doe" value={form.name} onChange={(e) => set('name', e.target.value)} className="input" style={{ paddingLeft: '2.75rem' }} />
+            <User className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
+            <input
+              id="name"
+              required
+              autoComplete="name"
+              placeholder="John Doe"
+              value={form.name}
+              onChange={(e) => set('name', e.target.value)}
+              className="input pl-11"
+            />
           </div>
         </div>
+
         <div>
-          <label className="label">Email address</label>
+          <label htmlFor="email" className="label">Email address</label>
           <div className="relative">
-            <Mail className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-            <input type="email" required placeholder="name@example.com" value={form.email} onChange={(e) => set('email', e.target.value)} className="input" style={{ paddingLeft: '2.75rem' }} />
+            <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
+            <input
+              id="email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="name@example.com"
+              value={form.email}
+              onChange={(e) => set('email', e.target.value)}
+              className="input pl-11"
+            />
           </div>
         </div>
+
         <div>
-          <label className="label">Password</label>
+          <label htmlFor="phone" className="label">Phone number</label>
           <div className="relative">
-            <Lock className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-            <input type={showPw ? 'text' : 'password'} required minLength={8} placeholder="At least 8 characters" value={form.password} onChange={(e) => set('password', e.target.value)} className="input" style={{ paddingLeft: '2.75rem', paddingRight: '2.75rem' }} />
-            <button type="button" onClick={() => setShowPw((s) => !s)} aria-label="Toggle password visibility" className="absolute right-4 top-1/2 -translate-y-1/2 text-muted hover:text-ink">
+            <input
+              id="phone"
+              type="tel"
+              required
+              autoComplete="tel"
+              placeholder="+91 98765 43210"
+              value={form.phone}
+              onChange={(e) => set('phone', e.target.value)}
+              className="input"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="password" className="label">Password</label>
+          <div className="relative">
+            <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
+            <input
+              id="password"
+              type={showPw ? 'text' : 'password'}
+              required
+              minLength={8}
+              autoComplete="new-password"
+              placeholder="At least 8 characters"
+              value={form.password}
+              onChange={(e) => set('password', e.target.value)}
+              className="input pl-11 pr-11"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPw((s) => !s)}
+              aria-label={showPw ? 'Hide password' : 'Show password'}
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-muted transition hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded"
+            >
               {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
         </div>
+
         <div>
-          <label className="label">Confirm password</label>
+          <label htmlFor="confirm" className="label">Confirm password</label>
           <div className="relative">
-            <Lock className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+            <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
             <input
+              id="confirm"
               type={showPw ? 'text' : 'password'}
               required
               minLength={8}
@@ -110,31 +171,37 @@ export default function RegisterPage() {
               placeholder="Repeat your password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              className="input"
-              style={{ paddingLeft: '2.75rem' }}
+              className="input pl-11"
             />
           </div>
         </div>
-        <label className="flex cursor-pointer items-start gap-2 text-sm text-muted">
+
+        <label htmlFor="terms" className="flex cursor-pointer items-start gap-2 text-sm text-muted">
           <input
+            id="terms"
             type="checkbox"
             required
             checked={terms}
             onChange={(e) => setTerms(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-line accent-brand"
+            className="mt-0.5 h-4 w-4 rounded border-line accent-brand focus-visible:ring-2 focus-visible:ring-brand/40"
           />
           <span>I agree to the Terms of Service and Privacy Policy.</span>
         </label>
-        {error && <p className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{error}</p>}
-        <button disabled={busy} className="btn-primary w-full rounded-xl py-3.5 text-[15px]">
+
+        {error && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{error}</p>}
+
+        <button type="submit" disabled={busy} className="btn-primary w-full rounded-xl py-3.5 text-[15px] disabled:opacity-60">
           {busy ? 'Creating…' : (<>Create account <ArrowRight className="h-4 w-4" /></>)}
         </button>
       </form>
 
-      <p className="mt-7 text-center text-sm text-muted">
+      <p className="mt-6 text-center text-sm text-muted">
         Already have an account?{' '}
-        <Link href="/login" className="font-bold text-brand hover:underline">Log in</Link>
+        <Link href="/login" className="font-semibold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded">
+          Log in
+        </Link>
       </p>
+
       <SecureBadges />
     </AuthShell>
   );

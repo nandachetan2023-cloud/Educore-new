@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Building2, Check, CreditCard, ShieldCheck } from 'lucide-react';
@@ -83,7 +83,6 @@ export default function SetupWizardPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [gatewayTested, setGatewayTested] = useState(false);
-  const ssoRequestId = useRef(0);
 
   useEffect(() => {
     if (authLoading) return;
@@ -113,24 +112,11 @@ export default function SetupWizardPage() {
   }, [user, authLoading, router]);
 
   const loadSso = useCallback(async (id: string) => {
-    const requestId = ++ssoRequestId.current;
-    if (!id) {
-      setSso(EMPTY_SSO);
-      setSsoLoading(false);
-      return;
-    }
-    setSsoLoading(true);
-    setError(null);
-    try {
-      const config = await api<SsoConfig>(`/auth/saml/config/tenant/${id}`);
-      if (requestId === ssoRequestId.current) setSso(config);
-    } catch (e) {
-      if (requestId === ssoRequestId.current) {
-        setError(e instanceof ApiError ? e.message : 'Could not load workspace authentication settings');
-      }
-    } finally {
-      if (requestId === ssoRequestId.current) setSsoLoading(false);
-    }
+    // SAML SSO removed — keep the wizard step inert instead of calling the
+    // deleted /auth/saml endpoints.
+    void id;
+    setSso(EMPTY_SSO);
+    setSsoLoading(false);
   }, []);
 
   useEffect(() => {
@@ -138,34 +124,8 @@ export default function SetupWizardPage() {
   }, [loading, tenantId, loadSso]);
 
   const saveSso = async () => {
-    if (!tenantId) {
-      setError('Select a workspace first.');
-      return false;
-    }
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const saved = await api<SsoConfig>(`/auth/saml/config/tenant/${tenantId}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          enabled: sso.enabled,
-          label: sso.label || null,
-          metadataUrl: sso.metadataUrl || null,
-          entryPoint: sso.entryPoint || null,
-          issuer: sso.issuer || null,
-          cert: sso.cert || null,
-        }),
-      });
-      setSso(saved);
-      setMessage('Workspace authentication settings saved.');
-      return true;
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not save authentication settings');
-      return false;
-    } finally {
-      setBusy(false);
-    }
+    // SAML SSO removed — the Authentication step is now a no-op.
+    return true;
   };
 
   const saveAndTestGateway = async () => {

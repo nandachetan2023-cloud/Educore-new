@@ -196,10 +196,13 @@ export class CoursesService {
     await this.assertOwnership(instructorId, id);
     const course = await this.prisma.course.findUnique({
       where: { id },
-      select: { status: true, isApproved: true },
+      select: { status: true, isApproved: true, categoryId: true },
     });
     if (course?.status === 'active' && course?.isApproved === 'approved') {
       throw new BadRequestException('This course is already live');
+    }
+    if (!course?.categoryId) {
+      throw new BadRequestException('Choose a category for this course before submitting for review');
     }
     const lessons = await this.prisma.courseChapterLession.count({ where: { courseId: id } });
     if (lessons === 0) {

@@ -19,6 +19,10 @@ export class RegisterDto {
   email!: string;
 
   @IsString()
+  @IsNotEmpty()
+  phone!: string;
+
+  @IsString()
   @MinLength(8)
   password!: string;
 

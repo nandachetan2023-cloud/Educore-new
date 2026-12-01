@@ -1,5 +1,5 @@
 import './globals.css';
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter, Source_Serif_4 } from 'next/font/google';
 import { cookies, headers } from 'next/headers';
 import { Providers } from '@/lib/providers';
@@ -67,6 +67,12 @@ async function getBranding(): Promise<Branding> {
     return DEFAULT_BRANDING;
   }
 }
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 5,
+};
 
 export async function generateMetadata(): Promise<Metadata> {
   const branding = await getBranding();

@@ -3,7 +3,7 @@
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight, Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, KeyRound, Lock, Mail, Smartphone } from 'lucide-react';
 
 import { api, tokenStore, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
@@ -22,6 +22,11 @@ function LoginInner() {
   const [busy, setBusy] = useState(false);
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpDevCode, setOtpDevCode] = useState<string | null>(null);
 
   const oauthError = params.get('error');
   const oauthErrorMessage =
@@ -76,77 +81,250 @@ function LoginInner() {
     }
   };
 
+  const sendOtp = async () => {
+    setOtpBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ ok: boolean; devCode?: string }>('/auth/otp/send', { method: 'POST', auth: false, body: JSON.stringify({ phone }) });
+      setOtpSent(true);
+      setOtpDevCode(res.devCode ?? null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to send OTP');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+  const verifyOtp = async () => {
+    setOtpBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ accessToken: string; refreshToken: string; principal: string }>('/auth/otp/verify', { method: 'POST', auth: false, body: JSON.stringify({ phone, code: otp }) });
+      tokenStore.set(res.accessToken, res.refreshToken, remember);
+      await refresh();
+      const next = params.get('next');
+      router.push(next ?? (res.principal === 'admin' ? '/dashboard/admin' : res.principal === 'instructor' ? '/dashboard/instructor' : '/dashboard'));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Invalid OTP');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
   return (
     <AuthShell>
-      <h1 className="font-display text-4xl font-semibold tracking-tight text-ink">Welcome back</h1>
-      <p className="mt-2 text-[15px] text-muted">Enter your credentials to access your courses.</p>
+      <div className="space-y-2">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand text-white shadow-sm">
+            <KeyRound className="h-5 w-5" aria-hidden />
+          </span>
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">Welcome back</h1>
+        </div>
+        <p className="text-[15px] leading-relaxed text-muted">Sign in to continue your learning journey.</p>
+      </div>
 
-      <div className="mt-7">
+      <div className="mt-6">
         <SocialButtons />
       </div>
 
-      <form onSubmit={submit} className="space-y-4">
+      <div className="my-6 flex items-center gap-3">
+        <span className="h-px flex-1 bg-line" />
+        <span className="text-[11px] font-semibold uppercase tracking-widest text-muted">or continue with</span>
+        <span className="h-px flex-1 bg-line" />
+      </div>
+
+      <section className="rounded-2xl border border-line bg-surface/60 p-5" aria-labelledby="otp-heading">
+        <div className="flex items-center gap-2">
+          <Smartphone className="h-4 w-4 text-brand" aria-hidden />
+          <h2 id="otp-heading" className="text-sm font-semibold text-ink">Sign in with phone (OTP)</h2>
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-muted">We&apos;ll send a one-time code to your number.</p>
+
+        {!otpSent ? (
+          <div className="mt-4 space-y-2">
+            <label htmlFor="phone" className="label">Phone number</label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="+91 98765 43210"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="input"
+              />
+              <button
+                type="button"
+                onClick={sendOtp}
+                disabled={otpBusy || !phone.trim()}
+                className="btn-primary w-full shrink-0 rounded-xl px-5 py-2.5 text-sm disabled:opacity-60 sm:w-auto"
+              >
+                {otpBusy ? 'Sending…' : 'Send code'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <div>
+              <label htmlFor="otp" className="label">Verification code</label>
+              <input
+                id="otp"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="123456"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value)}
+                className="input tracking-[0.3em]"
+              />
+              {otpDevCode && (
+                <p className="mt-1.5 text-xs text-muted">
+                  Dev code: <span className="font-mono font-semibold text-ink">{otpDevCode}</span>
+                </p>
+              )}
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={verifyOtp}
+                disabled={otpBusy || !otp.trim()}
+                className="btn-primary flex-1 rounded-xl py-2.5 text-sm disabled:opacity-60"
+              >
+                {otpBusy ? 'Verifying…' : 'Verify code'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setOtpSent(false); setOtp(''); }}
+                className="btn-ghost rounded-xl px-4 py-2.5 text-sm"
+              >
+                Change number
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <form onSubmit={submit} className="mt-6 space-y-5">
+        <div className="flex items-center gap-3">
+          <span className="h-px flex-1 bg-line" />
+          <span className="text-[11px] font-semibold uppercase tracking-widest text-muted">email & password</span>
+          <span className="h-px flex-1 bg-line" />
+        </div>
         <div>
-          <label className="label">Email address</label>
+          <label htmlFor="email" className="label">Email address</label>
           <div className="relative">
-            <Mail className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+            <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
             <input
-              type="email" required placeholder="name@example.com" value={email}
+              id="email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="name@example.com"
+              value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="input pl-11" style={{ paddingLeft: '2.75rem' }}
+              className="input pl-11"
             />
           </div>
         </div>
+
         <div>
           <div className="flex items-center justify-between">
-            <label className="label !mb-0">Password</label>
-            <Link href="/forgot-password" className="text-[13px] font-semibold text-brand hover:underline">Forgot password?</Link>
+            <label htmlFor="password" className="label !mb-0">Password</label>
+            <Link href="/forgot-password" className="text-[13px] font-semibold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded">
+              Forgot password?
+            </Link>
           </div>
           <div className="relative mt-1.5">
-            <Lock className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+            <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
             <input
-              type={showPw ? 'text' : 'password'} required placeholder="••••••••" value={password}
+              id="password"
+              type={showPw ? 'text' : 'password'}
+              required
+              autoComplete="current-password"
+              placeholder="••••••••"
+              value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="input pr-11" style={{ paddingLeft: '2.75rem' }}
+              className="input pl-11 pr-11"
             />
-            <button type="button" onClick={() => setShowPw((s) => !s)} aria-label="Toggle password visibility" className="absolute right-4 top-1/2 -translate-y-1/2 text-muted hover:text-ink">
+            <button
+              type="button"
+              onClick={() => setShowPw((s) => !s)}
+              aria-label={showPw ? 'Hide password' : 'Show password'}
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-muted transition hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded"
+            >
               {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
         </div>
+
         <div className="flex items-center justify-between text-sm">
-          <label className="flex cursor-pointer items-center gap-2 text-muted">
-            <input type="checkbox" checked={remember} disabled={Boolean(challengeToken)} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 rounded border-line accent-brand" />
+          <label htmlFor="remember" className="flex cursor-pointer items-center gap-2 text-muted">
+            <input
+              id="remember"
+              type="checkbox"
+              checked={remember}
+              disabled={Boolean(challengeToken)}
+              onChange={(e) => setRemember(e.target.checked)}
+              className="h-4 w-4 rounded border-line accent-brand focus-visible:ring-2 focus-visible:ring-brand/40"
+            />
             Remember me
           </label>
         </div>
-        <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface px-4 py-2.5 text-sm text-muted">
-          <input type="checkbox" checked={isAdmin} onChange={(e) => setIsAdmin(e.target.checked)} className="h-4 w-4 rounded border-line accent-brand" />
+
+        <label htmlFor="admin" className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface px-4 py-2.5 text-sm text-muted transition hover:text-ink">
+          <input
+            id="admin"
+            type="checkbox"
+            checked={isAdmin}
+            onChange={(e) => setIsAdmin(e.target.checked)}
+            className="h-4 w-4 rounded border-line accent-brand focus-visible:ring-2 focus-visible:ring-brand/40"
+          />
           Log in as administrator
         </label>
+
         {challengeToken && (
-          <div>
-            <label className="label">Authenticator code</label>
-            <input
-              type="text" inputMode="numeric" pattern="[0-9]*" required placeholder="123456" value={twoFactorCode}
-              onChange={(e) => setTwoFactorCode(e.target.value)}
-              className="input" autoComplete="one-time-code"
-            />
-            <button type="button" onClick={() => { setChallengeToken(null); setTwoFactorCode(''); }} className="mt-2 text-xs text-muted underline">
+          <div className="space-y-2 rounded-xl border border-line bg-surface p-4">
+            <label htmlFor="twoFactor" className="label">Authenticator code</label>
+            <div className="relative">
+              <KeyRound className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
+              <input
+                id="twoFactor"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                required
+                placeholder="123456"
+                value={twoFactorCode}
+                onChange={(e) => setTwoFactorCode(e.target.value)}
+                className="input pl-11"
+                autoComplete="one-time-code"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => { setChallengeToken(null); setTwoFactorCode(''); }}
+              className="text-xs font-medium text-muted underline-offset-2 transition hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded"
+            >
               Use a different account
             </button>
           </div>
         )}
-        {oauthErrorMessage && <p className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{oauthErrorMessage}</p>}
-        {error && <p className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{error}</p>}
-        <button disabled={busy} className="btn-primary w-full rounded-xl py-3.5 text-[15px]">
-          {busy ? 'Signing in…' : (<>Sign In <ArrowRight className="h-4 w-4" /></>)}
+
+        {oauthErrorMessage && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{oauthErrorMessage}</p>}
+        {error && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{error}</p>}
+
+        <button type="submit" disabled={busy} className="btn-primary w-full rounded-xl py-3.5 text-[15px] disabled:opacity-60">
+          {busy ? 'Signing in…' : (<>Sign in <ArrowRight className="h-4 w-4" /></>)}
         </button>
       </form>
 
-      <p className="mt-7 text-center text-sm text-muted">
+      <p className="mt-6 text-center text-sm text-muted">
         Don&apos;t have an account?{' '}
-        <Link href="/register" className="font-bold text-brand hover:underline">Sign up</Link>
+        <Link href="/register" className="font-semibold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded">
+          Sign up
+        </Link>
       </p>
 
       <SecureBadges />
@@ -156,7 +334,7 @@ function LoginInner() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="container-page py-20 text-center">Loading…</div>}>
+    <Suspense fallback={<div className="container-page py-20 text-center text-muted">Loading…</div>}>
       <LoginInner />
     </Suspense>
   );

@@ -4,15 +4,16 @@ import { PassportModule } from '@nestjs/passport';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { OAuthController } from './oauth.controller';
-import { SamlController } from './saml.controller';
-import { SamlService } from './saml.service';
+// SAML SSO removed — login uses Google OAuth + phone OTP.
 import { JwtStrategy } from './jwt.strategy';
 import { CommonModule } from '../common/common.module';
+import { OtpService } from './otp.service';
+import { OtpController } from './otp.controller';
 
 @Module({
   imports: [CommonModule, PassportModule, JwtModule.register({})],
-  providers: [AuthService, SamlService, JwtStrategy],
-  controllers: [AuthController, OAuthController, SamlController],
+  providers: [AuthService, JwtStrategy, OtpService],
+  controllers: [AuthController, OAuthController, OtpController],
   exports: [AuthService],
 })
 export class AuthModule {}

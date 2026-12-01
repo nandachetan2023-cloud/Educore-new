@@ -99,7 +99,7 @@ export function Chrome({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const bare = pathname === '/dashboard' || pathname?.startsWith('/dashboard/');
+  const bare = pathname === '/dashboard' || pathname?.startsWith('/dashboard/') || pathname === '/learn' || pathname?.startsWith('/learn/');
   return (
     <div className="flex min-h-screen flex-col">
       {!bare && announcement && <AnnouncementBar announcement={announcement} />}

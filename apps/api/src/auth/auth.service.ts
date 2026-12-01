@@ -54,6 +54,7 @@ export class AuthService {
       data: {
         name: dto.name,
         email: dto.email,
+        phone: dto.phone,
         password: await argon2.hash(dto.password),
         role: dto.role,
         // Instructors require admin approval before they can publish.
@@ -540,13 +541,13 @@ export class AuthService {
   }
 
   async me(user: AuthPrincipal) {    if (user.principal === Principal.ADMIN) {
-      const admin = await this.prisma.admin.findUnique({
+      const admin = await this.raw.admin.findUnique({
         where: { id: user.sub },
         select: { id: true, name: true, email: true, image: true, bio: true, role: true, tenantId: true, twoFactorEnabled: true },
       });
       return { ...admin, principal: Principal.ADMIN, adminRole: admin?.role ?? 'admin' };
     }
-    const account = await this.prisma.user.findUnique({
+    const account = await this.raw.user.findUnique({
       where: { id: user.sub },
       select: {
         id: true,
@@ -705,7 +706,7 @@ export class AuthService {
     });
   }
 
-  private async issueTokens(payload: AuthPrincipal, rememberMe = true) {
+  async issueTokens(payload: AuthPrincipal, rememberMe = true) {
     const tokenVersion = payload.tokenVersion ?? await this.getTokenVersion(payload);
     const tokenPayload = { ...payload, tokenVersion };
     const [accessToken, refreshToken] = await Promise.all([

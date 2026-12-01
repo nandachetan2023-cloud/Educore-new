@@ -242,6 +242,7 @@ model User {
   name            String
   headline        String?
   email           String
+  phone           String?       @unique
   bio             String?       @db.Text
   gender          Gender?
   document        String?

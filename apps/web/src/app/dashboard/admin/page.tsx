@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   BadgeDollarSign, BookOpen, CreditCard, FileText, FolderTree, KeyRound, LayoutDashboard,
   ShoppingCart, Star, BadgePercent, TrendingDown, TrendingUp, UserCog, Users, Wallet,
-  Award, Cog, ShieldCheck,
+  Award, Cog,
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { useAuth, useBranding } from '@/lib/providers';
@@ -213,7 +213,7 @@ export default function AdminConsole() {
             // super-admin's area — tenant admins get bounced back silently,
             // so only surface the link to that tier.
             ...(user?.adminRole === 'super_admin' ? [{ href: '/dashboard/admin/settings', label: 'Settings', icon: Cog }] : []),
-            ...(user?.adminRole !== 'super_admin' ? [{ href: '/dashboard/admin/sso', label: 'Single sign-on', icon: ShieldCheck }] : []),
+            // Single sign-on (SAML) removed — login uses Google OAuth + phone OTP.
             { href: '/dashboard/admin/settings/password', label: 'Change password', icon: KeyRound },
             { href: '/dashboard/admin/settings/certificate', label: 'Certificate builder', icon: Award },
             { href: '/dashboard/admin/certificates', label: 'Certificates', icon: Award },

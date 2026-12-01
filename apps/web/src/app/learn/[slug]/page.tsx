@@ -23,17 +23,51 @@ const PROGRESS_SAVE_INTERVAL_MS = 5000;
 /** Auto-mark a lesson complete once watched past this fraction of its length. */
 const AUTO_COMPLETE_THRESHOLD = 0.9;
 
+function youtubeId(filePath: string): string | null {
+  const m = filePath.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([^&?/]+)/);
+  return m ? m[1] : null;
+}
+/** Convert a "m:ss" duration string to seconds. */
+function durationToSeconds(d: string | undefined): number {
+  if (!d) return 0;
+  const parts = String(d).trim().split(':').map((p) => Number(p) || 0);
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] * 3600 + parts[1] * 60 + parts[2];
+}
+/** Format seconds as "Xm" or "Xh Ym". */
+function formatMinutes(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return `${m}m`;
+}
 function embedUrl(storage: string, filePath: string): string {
-  if (storage === 'youtube') {
-    const id = filePath.split(/v=|\/|be\//).pop();
-    return `https://www.youtube.com/embed/${id}`;
+  if (storage === 'youtube' || /youtube\.com|youtu\.be/.test(filePath)) {
+    const id = youtubeId(filePath) ?? filePath.split(/v=|\/|be\//).pop();
+    // Clean frame: no related videos, no on-screen info, no inline suggestions,
+    // modest branding. Privacy-enhanced nocookie domain. Non-interactive so
+    // external branding / title / channel links cannot be clicked.
+    const params = new URLSearchParams({
+      rel: '0',
+      modestbranding: '1',
+      showinfo: '0',
+      iv_load_policy: '3',
+      disablekb: '1',
+      playsinline: '1',
+      fs: '0',
+      cc_load_policy: '0',
+      color: 'white',
+    });
+    return `https://www.youtube-nocookie.com/embed/${id}?${params.toString()}`;
   }
   if (storage === 'vimeo') {
     const id = filePath.split('/').pop();
-    return `https://player.vimeo.com/video/${id}`;
+    return `https://player.vimeo.com/video/${id}?title=0&byline=0&portrait=0&transparent=0&dnt=1`;
   }
   return filePath;
 }
+
+const YT_SANDBOX = 'allow-scripts allow-same-origin allow-presentation';
 
 type Tab = 'curriculum' | 'notes' | 'ask';
 
@@ -177,8 +211,16 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
           <div className="min-w-0">
             <div className="relative aspect-video overflow-hidden rounded-2xl bg-black shadow-lift">
               {active ? (
-                active.storage === 'youtube' || active.storage === 'vimeo' ? (
-                  <iframe src={embedUrl(active.storage, active.filePath)} className="h-full w-full" allowFullScreen title={active.title} />
+                active.storage === 'youtube' || active.storage === 'vimeo' || /youtube\.com|youtu\.be/.test(active.filePath) ? (
+                  <iframe
+                    src={embedUrl(active.storage, active.filePath)}
+                    className="h-full w-full border-0"
+                    allowFullScreen
+                    title={active.title}
+                    sandbox={active.storage === 'vimeo' ? 'allow-scripts allow-same-origin allow-presentation allow-popups-to-escape-sandbox' : YT_SANDBOX}
+                    referrerPolicy="no-referrer"
+                    allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+                  />
                 ) : active.fileType === 'video' ? (
                   <video
                     key={active.id}
@@ -191,9 +233,13 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                     onTimeUpdate={onVideoTimeUpdate}
                     onEnded={onVideoEnded}
                   />
+                ) : active.fileType === 'doc' && active.filePath && !/^https?:\/\//.test(active.filePath) ? (
+                  <div className="h-full w-full overflow-y-auto bg-white p-6 sm:p-8">
+                    <pre className="whitespace-pre-wrap break-words font-sans text-[14px] leading-relaxed text-ink">{active.filePath}</pre>
+                  </div>
                 ) : (
                   <div className="grid h-full place-items-center text-white/70">
-                    <a href={active.filePath} target="_blank" rel="noreferrer" className="btn-primary rounded-full">Open resource ↗</a>
+                    <a href={active.filePath} target="_blank" rel="noreferrer" className="btn-primary rounded-full">Open resource �+-</a>
                   </div>
                 )
               ) : (
@@ -324,7 +370,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                           <span>
                             <span className="block text-sm font-bold text-ink">{ch.title}</span>
                             <span className="block text-[11px] font-medium uppercase tracking-wide text-muted">
-                              {ch.lessons.length} lessons · 45 min
+                              {ch.lessons.length} lessons · {formatMinutes(ch.lessons.reduce((n, l) => n + durationToSeconds(l.duration), 0))}
                             </span>
                           </span>
                           <ChevronDown className={`h-4 w-4 shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -347,7 +393,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                                       <Check className="h-3 w-3" />
                                     </span>
                                     <span className="min-w-0 flex-1">
-                                      <span className={`block truncate ${isActive ? '' : 'text-ink/80'}`}>{l.title}</span>
+                                      <span className={`block ${isActive ? '' : 'text-ink/80'}`}>{l.title}</span>
                                       <span className="mt-0.5 flex items-center gap-2 text-[11px] text-muted">
                                         <span className="rounded border border-line px-1.5 py-px font-semibold">VIDEO</span>
                                         <span>◷ {l.duration}</span>
@@ -407,7 +453,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                       Tip: complete lessons in order — each module builds on the previous one.
                     </p>
                   ) : askResults.length === 0 ? (
-                    <p className="rounded-xl bg-surface px-4 py-3 text-[13px] text-muted">No lessons match “{askQuery}”.</p>
+                    <p className="rounded-xl bg-surface px-4 py-3 text-[13px] text-muted">No lessons match �?o{askQuery}�??.</p>
                   ) : (
                     askResults.map((l) => (
                       <button
@@ -415,7 +461,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                         onClick={() => { openLesson(l.id); setTab('curriculum'); }}
                         className="flex w-full items-center justify-between gap-2 rounded-xl bg-surface px-4 py-2.5 text-left text-sm transition hover:bg-brand-soft"
                       >
-                        <span className="truncate font-medium text-ink">{l.title}</span>
+                        <span className="font-medium text-ink">{l.title}</span>
                         <span className="shrink-0 text-xs text-muted">{l.duration}</span>
                       </button>
                     ))

@@ -168,6 +168,13 @@ export class BrandingService {
   /** Public so an authenticated caller (the admin/branding edit page) can fetch its own current tenant's branding directly, without going through host/dev-tenant guesswork. */
   async getForTenant(tenantId: number | null): Promise<Branding> {
     const defaults = this.config.get<Branding>('brand')!;
+    // A tenant must never inherit the platform's brand name as its own default
+    // — fall back to the tenant's own name (then a neutral default) instead.
+    let tenantName: string | null = null;
+    if (tenantId != null) {
+      const t = await this.raw.tenant.findUnique({ where: { id: tenantId }, select: { name: true } });
+      tenantName = t?.name ?? null;
+    }
     const rows = await this.raw.setting.findMany({
       where: { tenantId, key: { startsWith: SETTING_PREFIX } },
     });
@@ -183,7 +190,7 @@ export class BrandingService {
     const secondaryColor = overrides.secondaryColor || defaults.secondaryColor || '#0ea5e9';
 
     return {
-      name: overrides.name || defaults.name || 'EduCore',
+      name: overrides.name || tenantName || defaults.name || 'EduCore',
       logo: normalizeAssetUrl(overrides.logo || defaults.logo || '/brand/logo.svg'),
       favicon: normalizeAssetUrl(overrides.favicon || defaults.favicon || '/brand/favicon.ico'),
       primaryColor,

@@ -136,7 +136,7 @@ export default function BecomeInstructorPage() {
       Go to instructor dashboard
     </Link>
   ) : (
-    <Link href="/register" className="rounded-full bg-green-500 px-8 py-3.5 text-[15px] font-bold text-white shadow-lg transition hover:brightness-110">
+    <Link href="/register?role=instructor" className="rounded-full bg-green-500 px-8 py-3.5 text-[15px] font-bold text-white shadow-lg transition hover:brightness-110">
       Start teaching today
     </Link>
   );

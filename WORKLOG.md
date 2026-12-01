@@ -74,3 +74,28 @@
 - Fixed the admin invite flow: it now prepares an email with the sign-in link and generated temporary password, then inserts the account and mail queue job atomically.
 - The invite form reports that the email is queued instead of exposing the temporary password; invite creation now clearly fails before account creation when SMTP is not configured.
 - Added API regression tests for queued invitations and SMTP-missing behavior.
+
+## 2026-12-01
+
+### Reported bug fixes (student-facing)
+- YouTube player: switched learn page embeds to `youtube-nocookie.com` with `rel=0&modestbranding=1&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1&fs=0&color=white`, iframe `sandbox` + `referrerPolicy="no-referrer"` to cut branding/link leakage (full logo removal is restricted by YouTube ToS).
+- Lesson duration: computed from lesson data via `durationToSeconds`/`formatMinutes` helpers instead of hardcoded "45 min"; removed `truncate` on lesson titles.
+- Responsive: global CSS safety net in `globals.css` (overflow-x guards, box-sizing, responsive media queries, `.container-page` max-width).
+- Hidden approved courses: `submitByInstructor` now requires `categoryId`, and `setCourseApproval` rejects approval without a category; builder publish guard + "Category (required for publishing)" label.
+- Navbar/footer hidden on `/learn` via shared chrome condition.
+- Become-instructor CTA now links to `/register?role=instructor` with role preselect; add-to-cart navigates to `/cart`.
+
+### Instructor course builder (issues 7-9)
+- Settings tab is now content-type-aware: video (source + URL/ID), article/embed (text area), PDF/audio/SCORM (upload hint + URL), quiz (JSON), assignment (brief + URL), live class (meeting URL + time).
+- AI outline generation now requires approval: new `POST /courses/:id/preview-outline` endpoint returns the outline without inserting; the builder shows a preview panel with Apply/Discard before inserting.
+- Learn page renders article/doc lessons inline as text instead of a broken "Open resource" link.
+
+### Login UI polish
+- `AuthShell` centers the panel (`min-h-screen items-center justify-center`), card `max-h-[90vh]` with scrollable form column; login page adds icon header and refined dividers/OTP section.
+
+### Testing setup
+- Re-seeded database; verified logins: `superadmin@gmail.com`/`password`, `admin@gmail.com`/`password` (admin login endpoint), `instructor@gmail.com`/`12345678`, `user@gmail.com`/`12345678`.
+- Documented seed credentials in `.env` testing block; seed deletes `sso_configs` rows before tenant wipe to avoid FK RESTRICT.
+
+### Verification
+- API and web `tsc --noEmit`, `nest build`, `next build`, and course/admin Jest suites (9 tests) all pass.
