@@ -76,6 +76,9 @@ async function main() {
   await prisma.resellerPayout.deleteMany();
   await prisma.reseller.deleteMany();
   await prisma.subscription.deleteMany();
+  // SsoConfig/Subscription hold RESTRICT FKs on tenants — clear them before
+  // deleting tenants, or re-seeding a DB that has used the setup wizard fails.
+  await prisma.ssoConfig.deleteMany();
   // Admin <-> Tenant is a RESTRICT cycle (admins.tenant_id, tenants.owner_admin_id),
   // so detach admins first — otherwise re-seeding a non-empty DB fails.
   await prisma.admin.updateMany({ data: { tenantId: null } });
