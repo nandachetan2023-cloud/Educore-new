@@ -3,7 +3,7 @@
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight, Eye, EyeOff, KeyRound, Lock, Mail, Smartphone } from 'lucide-react';
+import { ArrowRight, ChevronDown, Eye, EyeOff, KeyRound, Lock, Mail, Smartphone } from 'lucide-react';
 
 import { api, tokenStore, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
@@ -22,6 +22,7 @@ function LoginInner() {
   const [busy, setBusy] = useState(false);
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [showPhone, setShowPhone] = useState(false);
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -126,92 +127,7 @@ function LoginInner() {
         <SocialButtons />
       </div>
 
-      <div className="my-6 flex items-center gap-3">
-        <span className="h-px flex-1 bg-line" />
-        <span className="text-[11px] font-semibold uppercase tracking-widest text-muted">or continue with</span>
-        <span className="h-px flex-1 bg-line" />
-      </div>
-
-      <section className="rounded-2xl border border-line bg-surface/60 p-5" aria-labelledby="otp-heading">
-        <div className="flex items-center gap-2">
-          <Smartphone className="h-4 w-4 text-brand" aria-hidden />
-          <h2 id="otp-heading" className="text-sm font-semibold text-ink">Sign in with phone (OTP)</h2>
-        </div>
-        <p className="mt-1 text-xs leading-relaxed text-muted">We&apos;ll send a one-time code to your number.</p>
-
-        {!otpSent ? (
-          <div className="mt-4 space-y-2">
-            <label htmlFor="phone" className="label">Phone number</label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                id="phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="+91 98765 43210"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="input"
-              />
-              <button
-                type="button"
-                onClick={sendOtp}
-                disabled={otpBusy || !phone.trim()}
-                className="btn-primary w-full shrink-0 rounded-xl px-5 py-2.5 text-sm disabled:opacity-60 sm:w-auto"
-              >
-                {otpBusy ? 'Sending…' : 'Send code'}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="mt-4 space-y-3">
-            <div>
-              <label htmlFor="otp" className="label">Verification code</label>
-              <input
-                id="otp"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="one-time-code"
-                maxLength={6}
-                placeholder="123456"
-                value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-                className="input tracking-[0.3em]"
-              />
-              {otpDevCode && (
-                <p className="mt-1.5 text-xs text-muted">
-                  Dev code: <span className="font-mono font-semibold text-ink">{otpDevCode}</span>
-                </p>
-              )}
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <button
-                type="button"
-                onClick={verifyOtp}
-                disabled={otpBusy || !otp.trim()}
-                className="btn-primary flex-1 rounded-xl py-2.5 text-sm disabled:opacity-60"
-              >
-                {otpBusy ? 'Verifying…' : 'Verify code'}
-              </button>
-              <button
-                type="button"
-                onClick={() => { setOtpSent(false); setOtp(''); }}
-                className="btn-ghost rounded-xl px-4 py-2.5 text-sm"
-              >
-                Change number
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
-
       <form onSubmit={submit} className="mt-6 space-y-5">
-        <div className="flex items-center gap-3">
-          <span className="h-px flex-1 bg-line" />
-          <span className="text-[11px] font-semibold uppercase tracking-widest text-muted">email & password</span>
-          <span className="h-px flex-1 bg-line" />
-        </div>
         <div>
           <label htmlFor="email" className="label">Email address</label>
           <div className="relative">
@@ -259,31 +175,6 @@ function LoginInner() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-sm">
-          <label htmlFor="remember" className="flex cursor-pointer items-center gap-2 text-muted">
-            <input
-              id="remember"
-              type="checkbox"
-              checked={remember}
-              disabled={Boolean(challengeToken)}
-              onChange={(e) => setRemember(e.target.checked)}
-              className="h-4 w-4 rounded border-line accent-brand focus-visible:ring-2 focus-visible:ring-brand/40"
-            />
-            Remember me
-          </label>
-        </div>
-
-        <label htmlFor="admin" className="flex cursor-pointer items-center gap-2 rounded-xl bg-surface px-4 py-2.5 text-sm text-muted transition hover:text-ink">
-          <input
-            id="admin"
-            type="checkbox"
-            checked={isAdmin}
-            onChange={(e) => setIsAdmin(e.target.checked)}
-            className="h-4 w-4 rounded border-line accent-brand focus-visible:ring-2 focus-visible:ring-brand/40"
-          />
-          Log in as administrator
-        </label>
-
         {challengeToken && (
           <div className="space-y-2 rounded-xl border border-line bg-surface p-4">
             <label htmlFor="twoFactor" className="label">Authenticator code</label>
@@ -312,6 +203,30 @@ function LoginInner() {
           </div>
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <label htmlFor="remember" className="flex cursor-pointer items-center gap-2 text-muted">
+            <input
+              id="remember"
+              type="checkbox"
+              checked={remember}
+              disabled={Boolean(challengeToken)}
+              onChange={(e) => setRemember(e.target.checked)}
+              className="h-4 w-4 rounded border-line accent-brand focus-visible:ring-2 focus-visible:ring-brand/40"
+            />
+            Remember me
+          </label>
+          <label htmlFor="admin" className="flex cursor-pointer items-center gap-2 text-muted">
+            <input
+              id="admin"
+              type="checkbox"
+              checked={isAdmin}
+              onChange={(e) => setIsAdmin(e.target.checked)}
+              className="h-4 w-4 rounded border-line accent-brand focus-visible:ring-2 focus-visible:ring-brand/40"
+            />
+            Log in as administrator
+          </label>
+        </div>
+
         {oauthErrorMessage && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{oauthErrorMessage}</p>}
         {error && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{error}</p>}
 
@@ -319,6 +234,91 @@ function LoginInner() {
           {busy ? 'Signing in…' : (<>Sign in <ArrowRight className="h-4 w-4" /></>)}
         </button>
       </form>
+
+      <div className="mt-5 overflow-hidden rounded-2xl border border-line bg-surface/60">
+        <button
+          type="button"
+          onClick={() => setShowPhone((s) => !s)}
+          aria-expanded={showPhone}
+          className="flex w-full items-center justify-between gap-2 px-5 py-3.5 text-left transition hover:text-ink"
+        >
+          <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+            <Smartphone className="h-4 w-4 text-brand" aria-hidden />
+            Sign in with phone (OTP)
+          </span>
+          <ChevronDown className={`h-4 w-4 text-muted transition-transform ${showPhone ? 'rotate-180' : ''}`} aria-hidden />
+        </button>
+        {showPhone && (
+          <div className="border-t border-line px-5 py-4">
+            <p className="text-xs leading-relaxed text-muted">We&apos;ll send a one-time code to your number.</p>
+            {!otpSent ? (
+              <div className="mt-3 space-y-2">
+                <label htmlFor="phone" className="label">Phone number</label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="phone"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    placeholder="+91 98765 43210"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="input"
+                  />
+                  <button
+                    type="button"
+                    onClick={sendOtp}
+                    disabled={otpBusy || !phone.trim()}
+                    className="btn-primary w-full shrink-0 rounded-xl px-5 py-2.5 text-sm disabled:opacity-60 sm:w-auto"
+                  >
+                    {otpBusy ? 'Sending…' : 'Send code'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-3">
+                <div>
+                  <label htmlFor="otp" className="label">Verification code</label>
+                  <input
+                    id="otp"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    placeholder="123456"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    className="input tracking-[0.3em]"
+                  />
+                  {otpDevCode && (
+                    <p className="mt-1.5 text-xs text-muted">
+                      Dev code: <span className="font-mono font-semibold text-ink">{otpDevCode}</span>
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={verifyOtp}
+                    disabled={otpBusy || !otp.trim()}
+                    className="btn-primary flex-1 rounded-xl py-2.5 text-sm disabled:opacity-60"
+                  >
+                    {otpBusy ? 'Verifying…' : 'Verify code'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setOtpSent(false); setOtp(''); }}
+                    className="btn-ghost rounded-xl px-4 py-2.5 text-sm"
+                  >
+                    Change number
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       <p className="mt-6 text-center text-sm text-muted">
         Don&apos;t have an account?{' '}

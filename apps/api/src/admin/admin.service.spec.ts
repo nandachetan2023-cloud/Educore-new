@@ -1,4 +1,3 @@
-import { ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.module';
 import { AdminService } from './admin.service';
@@ -11,6 +10,7 @@ describe('AdminService team invitations', () => {
     $transaction: jest.Mock;
   };
   let mail: {
+    isConfigured: jest.Mock;
     prepareInvitation: jest.Mock;
     queueInvitation: jest.Mock;
   };
@@ -29,6 +29,7 @@ describe('AdminService team invitations', () => {
       })),
     };
     mail = {
+      isConfigured: jest.fn().mockResolvedValue(true),
       prepareInvitation: jest.fn().mockResolvedValue({
         to: 'person@example.com',
         subject: 'Invitation',
@@ -42,7 +43,7 @@ describe('AdminService team invitations', () => {
     );
   });
 
-  it('creates the account and queues a temporary-password invitation in one transaction', async () => {
+  it('creates the account and queues a temporary-password invitation when SMTP is configured', async () => {
     await expect(service.inviteUser({
       name: 'New teammate',
       email: 'Person@Example.com',
@@ -58,6 +59,7 @@ describe('AdminService team invitations', () => {
       name: 'New teammate',
       role: 'student',
       password: expect.any(String),
+      brand: expect.any(String),
     }));
     expect(mail.queueInvitation).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
       to: 'person@example.com',
@@ -65,15 +67,19 @@ describe('AdminService team invitations', () => {
     }));
   });
 
-  it('does not create an account when SMTP is not configured', async () => {
-    mail.prepareInvitation.mockRejectedValue(new ServiceUnavailableException('SMTP is not configured'));
+  it('still creates the account and returns the temp password when SMTP is not configured', async () => {
+    mail.isConfigured.mockResolvedValue(false);
 
-    await expect(service.inviteUser({
+    const result = await service.inviteUser({
       name: 'New teammate',
       email: 'person@example.com',
-      role: 'student',
-    })).rejects.toBeInstanceOf(ServiceUnavailableException);
+      role: 'instructor',
+    });
 
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ id: 12, invitationEmailQueued: false });
+    expect(result.tempPassword).toEqual(expect.any(String));
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mail.prepareInvitation).not.toHaveBeenCalled();
+    expect(mail.queueInvitation).not.toHaveBeenCalled();
   });
 });

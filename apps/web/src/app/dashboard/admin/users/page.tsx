@@ -127,8 +127,9 @@ export default function UserDirectoryPage() {
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({ name: '', email: '', role: 'student' as 'student' | 'instructor', approveStatus: 'approved' as 'pending' | 'approved' | 'rejected', headline: '', bio: '' });
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteForm, setInviteForm] = useState({ name: '', email: '', role: 'student' as 'student' | 'instructor' });
+  const [inviteForm, setInviteForm] = useState({ name: '', email: '', role: 'student' as 'student' | 'instructor', password: '' });
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [createdInfo, setCreatedInfo] = useState<{ email: string; tempPassword: string } | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -326,14 +327,24 @@ export default function UserDirectoryPage() {
     setInviteBusy(true);
     setErr(null);
     try {
-      const res = await api<{ id: number; invitationEmailQueued: boolean }>('/admin/users', {
+      const res = await api<{ id: number; invitationEmailQueued: boolean; tempPassword?: string }>('/admin/users', {
         method: 'POST',
-        body: JSON.stringify(inviteForm),
+        body: JSON.stringify({
+          name: inviteForm.name,
+          email: inviteForm.email,
+          role: inviteForm.role,
+          ...(inviteForm.password.trim() ? { password: inviteForm.password.trim() } : {}),
+        }),
       });
+      const invitedEmail = inviteForm.email;
       setInviteOpen(false);
-      setInviteForm({ name: '', email: '', role: 'student' });
+      setInviteForm({ name: '', email: '', role: 'student', password: '' });
       load();
-      showToast(res.invitationEmailQueued ? `Invitation email queued for ${inviteForm.email}.` : 'Account created.');
+      if (!res.invitationEmailQueued && res.tempPassword) {
+        setCreatedInfo({ email: invitedEmail, tempPassword: res.tempPassword });
+      } else {
+        showToast(`Invitation email queued for ${invitedEmail}.`);
+      }
     } catch (e2) {
       setErr(e2 instanceof ApiError ? e2.message : 'Failed to create account');
     } finally {
@@ -344,6 +355,13 @@ export default function UserDirectoryPage() {
   const copyEmail = (email: string) => {
     navigator.clipboard?.writeText(email).then(
       () => showToast(`Copied ${email}`),
+      () => showToast('Copy failed'),
+    );
+  };
+
+  const copyValue = (value: string, label: string) => {
+    navigator.clipboard?.writeText(value).then(
+      () => showToast(`Copied ${label}`),
       () => showToast('Copy failed'),
     );
   };
@@ -415,7 +433,7 @@ export default function UserDirectoryPage() {
             <Download className="h-4 w-4 text-muted" /> Export
           </button>
           <button
-            onClick={() => setInviteOpen(true)}
+            onClick={() => { setErr(null); setInviteOpen(true); }}
             className="inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 active:scale-95"
           >
             <UserPlus className="h-4 w-4" /> Invite User
@@ -817,13 +835,14 @@ export default function UserDirectoryPage() {
                 <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-soft text-brand">
                   <UserPlus className="h-5 w-5" />
                 </span>
-                <h2 className="text-lg font-bold text-ink">Invite Team Member</h2>
+                <h2 className="text-lg font-bold text-ink">Create Team Member</h2>
               </div>
               <button onClick={() => setInviteOpen(false)} className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink">
                 <X className="h-5 w-5" />
               </button>
             </div>
             <form onSubmit={invite} className="space-y-4 p-5">
+              {err && <p className="rounded-xl bg-red-500/10 px-3.5 py-2.5 text-sm text-red-600">{err}</p>}
               <div>
                 <label className="label">Full name</label>
                 <input
@@ -862,19 +881,84 @@ export default function UserDirectoryPage() {
                   ))}
                 </div>
               </div>
+              <div>
+                <label className="label">
+                  Password <span className="font-normal text-muted">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  minLength={8}
+                  value={inviteForm.password}
+                  onChange={(e) => setInviteForm((f) => ({ ...f, password: e.target.value }))}
+                  placeholder="Leave blank to auto-generate"
+                  className="input"
+                />
+                <p className="mt-1 text-[11px] text-muted">Minimum 8 characters. Share it with the member if email isn&apos;t configured.</p>
+              </div>
               <div className="flex items-center gap-2 rounded-xl bg-surface p-3.5 text-[13px] text-muted">
                 <BadgeCheck className="h-4 w-4 shrink-0 text-green-600" />
-                Invited accounts are approved immediately. A temporary password and sign-in link will be emailed to this address.
+                Accounts are approved immediately. If email is configured, a sign-in link is sent; otherwise you&apos;ll get a temporary password to share.
               </div>
               <div className="flex justify-end gap-2.5 border-t border-line pt-4">
                 <button type="button" onClick={() => setInviteOpen(false)} className="rounded-xl px-5 py-2.5 text-sm font-semibold text-muted hover:text-ink">
                   Cancel
                 </button>
                 <button disabled={inviteBusy} className="btn-primary rounded-xl px-6 py-2.5 text-sm disabled:opacity-60">
-                  {inviteBusy ? 'Sending…' : 'Send Invitation'}
+                  {inviteBusy ? 'Creating…' : 'Create account'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Created account summary (shown when the invite email could not be sent) */}
+      {createdInfo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setCreatedInfo(null)} />
+          <div className="relative w-full max-w-md overflow-hidden rounded-2xl bg-card shadow-2xl">
+            <div className="flex items-center justify-between border-b border-line p-5">
+              <div className="flex items-center gap-3">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-green-500/15 text-green-600">
+                  <CheckCircle2 className="h-5 w-5" />
+                </span>
+                <h2 className="text-lg font-bold text-ink">Account created</h2>
+              </div>
+              <button onClick={() => setCreatedInfo(null)} className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-4 p-5">
+              <p className="text-sm text-muted">
+                Email isn&apos;t configured, so no invitation was sent. Share these sign-in details with{' '}
+                <span className="font-semibold text-ink">{createdInfo.email}</span>.
+              </p>
+              <div className="rounded-xl border border-line bg-surface p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Email</p>
+                <div className="mt-0.5 flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-medium text-ink">{createdInfo.email}</span>
+                  <button type="button" onClick={() => copyValue(createdInfo.email, 'email')} className="rounded-lg p-1.5 text-muted hover:bg-card hover:text-ink" aria-label="Copy email">
+                    <Copy className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="rounded-xl border border-brand/30 bg-brand-soft p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-brand">Temporary password</p>
+                <div className="mt-0.5 flex items-center justify-between gap-2">
+                  <code className="truncate text-sm font-semibold text-ink">{createdInfo.tempPassword}</code>
+                  <button type="button" onClick={() => copyValue(createdInfo.tempPassword, 'password')} className="rounded-lg p-1.5 text-brand hover:bg-card" aria-label="Copy password">
+                    <Copy className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              <p className="text-[12px] text-muted">They should change this password after signing in.</p>
+              <div className="flex justify-end">
+                <button type="button" onClick={() => setCreatedInfo(null)} className="btn-primary rounded-xl px-5 py-2.5 text-sm">
+                  Done
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

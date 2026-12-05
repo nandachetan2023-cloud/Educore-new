@@ -71,7 +71,8 @@ export class ContentService {
     }
   }
 
-  curriculum(instructorId: number, courseId: number) {
+  async curriculum(instructorId: number, courseId: number) {
+    await this.ownCourse(instructorId, courseId);
     return this.prisma.courseChapter.findMany({
       where: { courseId },
       orderBy: { order: 'asc' },

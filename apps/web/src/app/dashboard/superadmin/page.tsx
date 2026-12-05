@@ -369,6 +369,7 @@ export default function SuperadminOverview() {
           { href: '/dashboard/superadmin/plans', icon: CreditCard, title: 'Plans & billing', body: 'Price the subscriptions workspaces pay you.' },
           { href: '/dashboard/superadmin/revenue', icon: TrendingUp, title: 'Revenue', body: 'MRR, payouts, orders, and platform-level figures.' },
           { href: '/dashboard/superadmin/white-label', icon: Palette, title: 'White label', body: 'Brand identity, custom domain, and platform-level defaults.' },
+          { href: '/brand-setup', icon: Palette, title: 'Logo & theme', body: 'Standalone, focused configurator for logo, favicon, and colours.' },
           { href: '/dashboard/superadmin/coupons', icon: BadgePercent, title: 'Coupons & offers', body: 'Platform-wide promotions and discount controls.' },
           { href: '/dashboard/admin/admins', icon: Users, title: 'Platform staff', body: 'Admins, roles, and workspace assignments.' },
           { href: '/dashboard/admin/settings/payment', icon: Wallet, title: 'Payment gateways', body: 'Razorpay keys for course checkout, without a redeploy.' },

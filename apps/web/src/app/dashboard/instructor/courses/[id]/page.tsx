@@ -618,8 +618,6 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
       setAiBusy(false);
     }
   };
-  const generateOutline = previewOutline;
-
   const confirmPublish = async () => {
     setPublishOpen(false);
     setErr(null);

@@ -29,7 +29,8 @@ server {
     location /api/ {
         proxy_pass http://127.0.0.1:4000/;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
@@ -37,12 +38,33 @@ server {
     location / {
         proxy_pass http://127.0.0.1:3004/;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 }
 ```
-Note: For true per-domain SSL, use wildcard cert or certbot DNS-01 per tenant. After tenant verifies custom domain via TXT, add ServerName to this block or use a wildcard.
+Note: with this single-domain cert, per-tenant custom domains need a wildcard
+cert or certbot DNS-01 per tenant (add the `ServerName`/`server_name` once
+verified). For truly arbitrary white-label domains, use the Caddy on-demand TLS
+setup below — it issues a cert for each verified tenant domain automatically.
+
+## Custom-domain TLS with Caddy (recommended for white-label)
+
+`deploy/Caddyfile` terminates TLS for the platform host *and* any tenant custom
+domain via **on-demand TLS**. Caddy asks `GET /api/domains/tls-check?domain=…`
+before issuing, and the API only approves:
+
+- hosts listed in `TLS_ALLOWED_HOSTS` (comma-separated), plus the host of `WEB_URL`; and
+- any tenant whose `customDomain` is `domainStatus='verified'`.
+
+```env
+# Optional: extra platform hostnames allowed to get a certificate
+TLS_ALLOWED_HOSTS=www.example.com,learn.example.com
+```
+
+Point every tenant domain's DNS `A`/`AAAA` at the proxy (and remove stale
+records), then reload Caddy. The first HTTPS visit provisions the certificate.
 
 ## Environment
 ```env
@@ -98,8 +120,8 @@ host — only env vars and DNS/reverse-proxy entries are needed.
    ```nginx
    server_name learn.example.com;
 
-   location /api/ { proxy_pass http://127.0.0.1:4000/; proxy_set_header Host $host; ... }
-   location /     { proxy_pass http://127.0.0.1:3004/; proxy_set_header Host $host; ... }
+   location /api/ { proxy_pass http://127.0.0.1:4000/; proxy_set_header Host $host; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Proto $scheme; ... }
+   location /     { proxy_pass http://127.0.0.1:3004/; proxy_set_header Host $host; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Proto $scheme; ... }
    ```
    Because `/api` is proxied on the same origin, the browser keeps using
    same-origin `/api` and CORS is not involved.
@@ -153,6 +175,28 @@ section if your IdP requires a fixed value.
 > (the repo keeps flat SQL migrations, so run it with
 > `prisma db execute --file prisma/migrations/sso_config.sql`).
 
+## Troubleshooting: browser shows `ERR_SSL_PROTOCOL_ERROR`
+
+This is a TLS/DNS problem at the proxy — not an app error. Because it is
+*intermittent*, it is almost always one of these:
+
+1. **IPv6 (`AAAA`) points at a host without TLS.** The browser tries AAAA first
+   and fails while IPv4 works. Check `dig A tenant.example.com` and
+   `dig AAAA tenant.example.com`; both must reach a TLS-terminating host.
+   Delete stale AAAA records.
+2. **Multiple `A` records, one of which is not the proxy.** Some requests hit a
+   server answering HTTP/another protocol on :443. Use one record, or make every
+   target terminate TLS.
+3. **Cloudflare SSL mode** set to `Off`/`Flexible` while the origin serves 443.
+   Use `Full (strict)`.
+4. **Nothing listens on :443** (Next alone on :3004). Terminate TLS with
+   Caddy/nginx as above; don't point a custom domain straight at :3004.
+5. **Host missing from the cert/allow-list** (usually an `ERR_CERT_*` error) —
+   confirm the tenant domain is verified.
+
+After fixing DNS, wait for propagation, then test from an external network with
+`curl -vI https://<domain>`.
+
 ## Go-live steps
 1. Set env vars, change JWT secrets.
 2. Deploy code, run migrations.
@@ -164,6 +208,8 @@ section if your IdP requires a fixed value.
 8. Enable Stripe/PayPal webhooks with production URLs.
 
 ## Security
-- Disable `x-tenant-domain` header in production – already gated.
+- `X-Tenant-Domain` / `X-Forwarded-Host` are only honored when they match a
+  **verified** tenant domain, and an authenticated user's own tenant always
+  wins — so these headers cannot be used to reach another workspace's data.
 - `TenantActiveGuard` now enforces status for host-resolved tenants.
 - Prisma scoping now injects tenantId into findUnique and rejects tenantId <=0.

@@ -1,0 +1,63 @@
+# EduCore reverse proxy for the platform + arbitrary tenant custom domains.
+#
+# Caddy issues + renews TLS automatically. "On-demand" TLS is what makes
+# white-label custom domains work without editing this file per tenant: the
+# first HTTPS request for a new host triggers issuance, and Caddy first asks
+# the API (below) whether that host is allowed. Only verified tenant domains
+# and the platform host(s) are approved, so random hosts cannot exhaust
+# Let's Encrypt rate limits.
+#
+# Install: /etc/caddy/Caddyfile, then `systemctl reload caddy`.
+# Replace admin@example.com with your real contact address.
+
+{
+    email admin@example.com
+
+    on_demand_tls {
+        ask http://127.0.0.1:4000/api/domains/tls-check
+    }
+}
+
+# Platform + every tenant custom domain.
+:443 {
+    tls {
+        on_demand
+    }
+
+    encode gzip zstd
+
+    # API — kept on the same origin so the browser uses same-origin /api.
+    handle /api/* {
+        reverse_proxy 127.0.0.1:4000 {
+            header_up Host {host}
+            header_up X-Forwarded-Host {host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-For {remote_host}
+        }
+    }
+
+    # Uploaded media (logos, course thumbnails, video).
+    handle /uploads/* {
+        reverse_proxy 127.0.0.1:4000 {
+            header_up Host {host}
+            header_up X-Forwarded-Host {host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-For {remote_host}
+        }
+    }
+
+    # Next.js web app.
+    handle {
+        reverse_proxy 127.0.0.1:3004 {
+            header_up Host {host}
+            header_up X-Forwarded-Host {host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-For {remote_host}
+        }
+    }
+}
+
+# Plain HTTP -> HTTPS for every host.
+:80 {
+    redir https://{host}{uri} permanent
+}

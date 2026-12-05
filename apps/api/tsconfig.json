@@ -9,7 +9,6 @@
     "target": "ES2021",
     "sourceMap": true,
     "outDir": "./dist",
-    "baseUrl": "./",
     "incremental": true,
     "skipLibCheck": true,
     "strictNullChecks": true,
@@ -20,18 +19,13 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["./src/*"]
     }
   },
   "include": ["src/**/*", "prisma/**/*"],
   "exclude": [
     "node_modules",
     "dist",
-    "**/*.spec.ts",
-    "src/tests/**/*",
-    "src/ai/**/*",
-    "src/bundles/**/*",
-    "src/subscriptions/**/*",
-    "src/live-streaming/**/*"
+    "**/*.spec.ts"
   ]
 }

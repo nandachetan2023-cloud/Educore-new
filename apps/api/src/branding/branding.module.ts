@@ -151,8 +151,14 @@ export class BrandingService {
   private async resolveTenantId(host?: string, devTenantId?: number): Promise<number | null> {
     if (devTenantId != null) return devTenantId;
     if (host) {
+      const normalized = host.trim().toLowerCase().split(',')[0].split(':')[0].replace(/\.$/, '');
+      // Accept either the apex or the `www.` form so a tenant who registered
+      // one but is visited on the other still gets their own branding.
+      const variants = normalized.startsWith('www.')
+        ? [normalized, normalized.slice(4)]
+        : [normalized, `www.${normalized}`];
       const tenant = await this.raw.tenant.findFirst({
-        where: { customDomain: host.toLowerCase(), domainStatus: 'verified' },
+        where: { customDomain: { in: variants }, domainStatus: 'verified' },
         select: { id: true },
       });
       if (tenant) return tenant.id;

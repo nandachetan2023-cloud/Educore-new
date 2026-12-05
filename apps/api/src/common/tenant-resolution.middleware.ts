@@ -36,22 +36,45 @@ export class TenantResolutionMiddleware implements NestMiddleware {
   constructor(@Inject(RAW_PRISMA) private raw: PrismaClient) {}
 
   async use(req: Request, _res: Response, next: NextFunction) {
-    const isProd = process.env.NODE_ENV === 'production';
-    const headerHost = req.headers['x-tenant-domain'] as string | undefined;
-    const host = (!isProd && headerHost) ? headerHost : req.hostname;
-    if (host) {
-      const key = host.toLowerCase();
-      let tenant = this.cache.get<{ id: number } | null>(key);
+    // The browser sends `X-Tenant-Domain` (see apps/web/src/lib/api.ts); a
+    // reverse proxy / Next rewrite sends `X-Forwarded-Host`; `req.hostname` is
+    // the last resort. Try each because `Host` is frequently rewritten to the
+    // internal upstream, which would otherwise leave every tenant on the
+    // platform default. Any candidate must still match a *verified* custom
+    // domain, and an authenticated user's own tenant always wins in the CLS
+    // setup, so trusting these headers (even in production) cannot expose
+    // another tenant's private data.
+    const candidates = [
+      req.headers['x-tenant-domain'] as string | undefined,
+      req.headers['x-forwarded-host'] as string | undefined,
+      req.hostname,
+    ]
+      .map((value) => this.normalizeHost(value))
+      .filter((value): value is string => !!value);
+
+    for (const host of Array.from(new Set(candidates))) {
+      let tenant = this.cache.get<{ id: number } | null>(host);
       if (tenant === undefined) {
         const row = await this.raw.tenant.findFirst({
-          where: { customDomain: key, domainStatus: 'verified' },
+          where: { customDomain: host, domainStatus: 'verified' },
           select: { id: true },
         });
         tenant = row ?? null;
-        this.cache.set(key, tenant);
+        this.cache.set(host, tenant);
       }
-      if (tenant) req.tenantHost = tenant;
+      if (tenant) {
+        req.tenantHost = tenant;
+        break;
+      }
     }
     next();
+  }
+
+  /** `sub.example.com:3004, proxy` -> `sub.example.com`. */
+  private normalizeHost(value?: string | null): string | undefined {
+    if (!value) return undefined;
+    const first = value.split(',')[0].trim().toLowerCase();
+    const host = first.split(':')[0].replace(/\.$/, '');
+    return host || undefined;
   }
 }

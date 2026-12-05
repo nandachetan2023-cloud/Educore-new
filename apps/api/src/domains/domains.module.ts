@@ -10,6 +10,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { IsString, Matches } from 'class-validator';
@@ -17,7 +18,7 @@ import { PrismaClient } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { resolveTxt } from 'dns/promises';
 import { RAW_PRISMA } from '../prisma/prisma.module';
-import { CurrentUser, Roles, SuperAdmin } from '../common/decorators';
+import { CurrentUser, Public, Roles, SuperAdmin } from '../common/decorators';
 import { Principal } from '../common/enums';
 import { AuditService } from '../audit/audit.service';
 
@@ -72,6 +73,39 @@ export class DomainsService {
     });
     await this.audit.log({ action: 'domain.set', entity: 'tenant', entityId: tenant.id, meta: { domain: normalized } });
     return this.get(tenantId);
+  }
+
+  /**
+   * Gatekeeper for the reverse proxy's on-demand TLS `ask` hook: only the
+   * platform's own hostname(s) and *verified* tenant custom domains may obtain
+   * a certificate. Without this, anyone could point a domain at the server and
+   * burn through Let's Encrypt's issuance rate limits.
+   */
+  async canIssueCertificate(host: string) {
+    const normalized = host.trim().toLowerCase().split(':')[0].replace(/\.$/, '');
+    if (!normalized) return false;
+
+    const platformHosts = (process.env.TLS_ALLOWED_HOSTS ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean);
+    try {
+      if (process.env.WEB_URL) platformHosts.push(new URL(process.env.WEB_URL).hostname.toLowerCase());
+    } catch {
+      // Ignore a malformed WEB_URL — tenant domains are still checked below.
+    }
+    if (platformHosts.includes(normalized)) return true;
+
+    // Accept either the apex or the `www.` form (mirrors BrandingService), so a
+    // cert can be issued for whichever variant the visitor actually used.
+    const variants = normalized.startsWith('www.')
+      ? [normalized, normalized.slice(4)]
+      : [normalized, `www.${normalized}`];
+    const tenant = await this.raw.tenant.findFirst({
+      where: { customDomain: { in: variants }, domainStatus: 'verified' },
+      select: { id: true },
+    });
+    return !!tenant;
   }
 
   async verify(tenantId: number | null | undefined) {
@@ -143,8 +177,24 @@ export class SuperAdminDomainsController {
   }
 }
 
+/** Public reverse-proxy hooks (no JWT) — currently the on-demand TLS allow-list. */
+@ApiTags('domains')
+@Controller('domains')
+export class PublicDomainsController {
+  constructor(private domains: DomainsService) {}
+
+  /** Caddy's `on_demand_tls { ask ... }` hook. 2xx = certificate allowed. */
+  @Public()
+  @Get('tls-check')
+  async tlsCheck(@Query('domain') domain?: string) {
+    const allowed = domain ? await this.domains.canIssueCertificate(domain) : false;
+    if (!allowed) throw new ForbiddenException('Domain is not allowed to request a certificate');
+    return { allowed: true };
+  }
+}
+
 @Module({
   providers: [DomainsService],
-  controllers: [DomainsController, SuperAdminDomainsController],
+  controllers: [DomainsController, SuperAdminDomainsController, PublicDomainsController],
 })
 export class DomainsModule {}

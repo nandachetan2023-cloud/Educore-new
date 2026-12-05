@@ -4,8 +4,8 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Download, FileText, MessageCircle,
-  Pause, Play, Search, Sparkles, Trophy,
+  ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Download, FileText, Lock, MessageCircle,
+  Music, Pause, Play, Search, Sparkles, Trophy,
 } from 'lucide-react';
 import { api, downloadFile, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
@@ -67,7 +67,7 @@ function embedUrl(storage: string, filePath: string): string {
   return filePath;
 }
 
-const YT_SANDBOX = 'allow-scripts allow-same-origin allow-presentation';
+const YT_SANDBOX = 'allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox allow-modals allow-forms';
 
 type Tab = 'curriculum' | 'notes' | 'ask';
 
@@ -76,6 +76,8 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const [player, setPlayer] = useState<Player | null>(null);
+  const [previewOnly, setPreviewOnly] = useState(false);
+  const previewOnlyRef = useRef(false);
   const [active, setActive] = useState<LessonContent | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>('curriculum');
@@ -87,12 +89,47 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
   const autoCompletedRef = useRef(false);
 
   const loadPlayer = useCallback(async () => {
-    const p = await api<Player>(`/learn/${slug}`);
-    setPlayer(p);
-    return p;
+    try {
+      const p = await api<Player>(`/learn/${slug}`);
+      previewOnlyRef.current = false;
+      setPreviewOnly(false);
+      setPlayer(p);
+      return p;
+    } catch (e) {
+      // Not enrolled (403): fall back to the public course so free-preview
+      // lessons still play instead of dead-ending on "Course unavailable".
+      if (e instanceof ApiError && e.status === 403) {
+        const d = await api<any>(`/courses/${slug}`, { auth: false });
+        const fallback: Player = {
+          id: d.id,
+          title: d.title,
+          slug: d.slug,
+          certificate: d.certificate,
+          progress: 0,
+          chapters: (d.chapters ?? []).map((ch: any) => ({
+            id: ch.id,
+            title: ch.title,
+            lessons: (ch.lessons ?? []).map((l: any) => ({
+              id: l.id,
+              title: l.title,
+              duration: l.duration,
+              fileType: l.fileType,
+              isPreview: l.isPreview,
+              completed: false,
+            })),
+          })),
+        };
+        previewOnlyRef.current = true;
+        setPreviewOnly(true);
+        setPlayer(fallback);
+        return fallback;
+      }
+      throw e;
+    }
   }, [slug]);
 
   const openLesson = useCallback(async (lessonId: number) => {
+    try {
     const content = await api<LessonContent>(`/learn/lesson/${lessonId}`);
     setActive(content);
     autoCompletedRef.current = content.completed;
@@ -106,6 +143,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
       setNote(saved ?? '');
     } catch { setNote(''); }
     api(`/learn/lesson/${lessonId}/watch`, { method: 'POST' }).catch(() => {});
+    } catch { /* locked (403) or unavailable — keep the current lesson playing */ }
   }, []);
 
   useEffect(() => {
@@ -115,7 +153,9 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
       .then((p) => {
         const flat = p.chapters.flatMap((c) => c.lessons);
         const requested = Number(new URLSearchParams(window.location.search).get('lesson'));
-        const target = flat.find((l) => l.id === requested) ?? flat.find((l) => !l.completed) ?? flat[0];
+        const target = previewOnlyRef.current
+          ? (flat.find((l) => l.id === requested && l.isPreview) ?? flat.find((l) => l.isPreview))
+          : (flat.find((l) => l.id === requested) ?? flat.find((l) => !l.completed) ?? flat[0]);
         if (target) return openLesson(target.id);
       })
       .catch(() => setPlayer(null))
@@ -123,7 +163,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
   }, [user, authLoading, slug]);
 
   const markComplete = async () => {
-    if (!active) return;
+    if (!active || previewOnlyRef.current) return;
     autoCompletedRef.current = true;
     await api(`/learn/lesson/${active.id}/complete`, { method: 'POST' });
     await loadPlayer();
@@ -146,7 +186,8 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
   };
 
   // Throttled resume-position checkpoint + auto-complete near the end of playback.
-  const onVideoTimeUpdate = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+  // Shared by <video> and <audio> — both expose currentTime/duration.
+  const onVideoTimeUpdate = (e: React.SyntheticEvent<HTMLVideoElement | HTMLAudioElement>) => {
     if (!active) return;
     const video = e.currentTarget;
     const now = Date.now();
@@ -173,6 +214,12 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
   const allLessons = player.chapters.flatMap((c) => c.lessons);
   const doneCount = allLessons.filter((l) => l.completed || (active && l.id === active.id && autoCompletedRef.current)).length;
   const activeChapterIdx = player.chapters.findIndex((c) => c.lessons.some((l) => l.id === active?.id));
+  // Audio files play inline; hosted embeds still take the iframe branch below.
+  const isAudio =
+    !!active &&
+    active.fileType === 'audio' &&
+    !!active.filePath &&
+    !(active.storage === 'youtube' || active.storage === 'vimeo' || /youtube\.com|youtu\.be/.test(active.filePath));
   const takeaways = active?.description ? active.description.split('. ').map((s) => s.trim()).filter(Boolean).slice(0, 3) : [];
   const askResults = askQuery.trim()
     ? allLessons.filter((l) => l.title.toLowerCase().includes(askQuery.trim().toLowerCase())).slice(0, 6)
@@ -206,10 +253,23 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
           </div>
         </div>
 
+        {previewOnly && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand/30 bg-brand-soft px-4 py-3">
+            <p className="text-sm font-medium text-ink">You&apos;re previewing free lessons. Enroll to unlock the full course.</p>
+            <Link href={`/courses/${slug}`} className="btn-primary rounded-full px-4 py-2 text-sm">View course &amp; enroll</Link>
+          </div>
+        )}
+
         <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_360px]">
           {/* ── Player column ── */}
           <div className="min-w-0">
-            <div className="relative aspect-video overflow-hidden rounded-2xl bg-black shadow-lift">
+            <div
+              className={
+                isAudio
+                  ? 'relative overflow-hidden rounded-2xl bg-black shadow-lift px-5 py-6 sm:px-8'
+                  : 'relative aspect-video overflow-hidden rounded-2xl bg-black shadow-lift'
+              }
+            >
               {active ? (
                 active.storage === 'youtube' || active.storage === 'vimeo' || /youtube\.com|youtu\.be/.test(active.filePath) ? (
                   <iframe
@@ -217,8 +277,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                     className="h-full w-full border-0"
                     allowFullScreen
                     title={active.title}
-                    sandbox={active.storage === 'vimeo' ? 'allow-scripts allow-same-origin allow-presentation allow-popups-to-escape-sandbox' : YT_SANDBOX}
-                    referrerPolicy="no-referrer"
+                    sandbox={active.storage === 'vimeo' ? 'allow-scripts allow-same-origin allow-presentation allow-popups-to-escape-sandbox allow-modals allow-forms' : YT_SANDBOX}
                     allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
                   />
                 ) : active.fileType === 'video' ? (
@@ -233,13 +292,33 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                     onTimeUpdate={onVideoTimeUpdate}
                     onEnded={onVideoEnded}
                   />
+                ) : isAudio ? (
+                  <div className="flex flex-col items-center gap-5 sm:flex-row sm:gap-6">
+                    <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-brand text-white">
+                      <Music className="h-6 w-6" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="mb-1.5 truncate text-sm font-semibold text-white">{active.title}</p>
+                      <audio
+                        key={active.id}
+                        src={active.filePath}
+                        controls
+                        className="w-full"
+                        onLoadedMetadata={(e) => {
+                          if (active.resumeAt > 0) e.currentTarget.currentTime = active.resumeAt;
+                        }}
+                        onTimeUpdate={onVideoTimeUpdate}
+                        onEnded={onVideoEnded}
+                      />
+                    </div>
+                  </div>
                 ) : active.fileType === 'doc' && active.filePath && !/^https?:\/\//.test(active.filePath) ? (
                   <div className="h-full w-full overflow-y-auto bg-white p-6 sm:p-8">
                     <pre className="whitespace-pre-wrap break-words font-sans text-[14px] leading-relaxed text-ink">{active.filePath}</pre>
                   </div>
                 ) : (
                   <div className="grid h-full place-items-center text-white/70">
-                    <a href={active.filePath} target="_blank" rel="noreferrer" className="btn-primary rounded-full">Open resource �+-</a>
+                    <a href={active.filePath} target="_blank" rel="noreferrer" className="btn-primary rounded-full">Open resource</a>
                   </div>
                 )
               ) : (
@@ -267,9 +346,11 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                         <Download className="h-4 w-4" /> Resources
                       </a>
                     )}
-                    <button onClick={completeAndNext} className="btn-primary rounded-xl text-sm">
-                      Complete & Next <ArrowRight className="h-4 w-4" />
-                    </button>
+                    {!previewOnly && (
+                      <button onClick={completeAndNext} className="btn-primary rounded-xl text-sm">
+                        Complete & Next <ArrowRight className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -382,7 +463,10 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                               return (
                                 <li key={l.id}>
                                   <button
-                                    onClick={() => openLesson(l.id)}
+                                    onClick={() => {
+                                      if (previewOnly && !l.isPreview) { router.push(`/courses/${slug}`); return; }
+                                      openLesson(l.id);
+                                    }}
                                     className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm transition ${
                                       isActive ? 'bg-brand-soft font-semibold text-brand' : 'hover:bg-surface'
                                     }`}
@@ -395,11 +479,16 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                                     <span className="min-w-0 flex-1">
                                       <span className={`block ${isActive ? '' : 'text-ink/80'}`}>{l.title}</span>
                                       <span className="mt-0.5 flex items-center gap-2 text-[11px] text-muted">
-                                        <span className="rounded border border-line px-1.5 py-px font-semibold">VIDEO</span>
+                                        <span className="rounded border border-line px-1.5 py-px font-semibold">
+                                          {l.fileType === 'audio' ? 'AUDIO' : l.fileType === 'video' ? 'VIDEO' : (l.fileType || 'DOC').toUpperCase()}
+                                        </span>
                                         <span>◷ {l.duration}</span>
+                                        {l.isPreview && <span className="rounded bg-green-500/10 px-1.5 py-px font-semibold text-green-600">PREVIEW</span>}
                                       </span>
                                     </span>
-                                    {isActive && <Play className="h-4 w-4 shrink-0 fill-current" />}
+                                    {previewOnly && !l.isPreview
+                                      ? <Lock className="h-4 w-4 shrink-0 text-muted" />
+                                      : isActive && <Play className="h-4 w-4 shrink-0 fill-current" />}
                                   </button>
                                 </li>
                               );
@@ -453,7 +542,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                       Tip: complete lessons in order — each module builds on the previous one.
                     </p>
                   ) : askResults.length === 0 ? (
-                    <p className="rounded-xl bg-surface px-4 py-3 text-[13px] text-muted">No lessons match �?o{askQuery}�??.</p>
+                    <p className="rounded-xl bg-surface px-4 py-3 text-[13px] text-muted">No lessons match &quot;{askQuery}&quot;.</p>
                   ) : (
                     askResults.map((l) => (
                       <button

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   BadgeCheck, BookOpen, CheckCircle2, ChevronDown, Clock, FileText, Globe, Heart, Infinity as InfinityIcon,
-  MessageCircle, MonitorSmartphone, Play, Share2, Star, Trophy, Users,
+  MessageCircle, MonitorSmartphone, Music, Play, Share2, Star, Trophy, Users,
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { useAuth, useBranding } from '@/lib/providers';
@@ -29,6 +29,11 @@ interface CourseDetail {
 }
 
 const HERO_BG = 'https://images.unsplash.com/photo-1517180102446-f3ece451e9d8?w=1800&q=80&auto=format&fit=crop';
+
+/** Course descriptions are plain text; strip any stray HTML tags before display. */
+function plainText(s?: string | null): string {
+  return (s ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
 
 export default function CourseDetailPage({ params }: { params: { slug: string } }) {
   const { slug } = params;
@@ -75,6 +80,7 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
   if (!course) return <div className="container-page py-20 text-center text-muted">Course not found.</div>;
 
   const currency = branding?.currency ?? 'INR';
+  const desc = plainText(course.description);
   const totalLessons = course.chapters.reduce((n, c) => n + c.lessons.length, 0);
   const discountPct = course.price && course.discount ? Math.round((course.discount / course.price) * 100) : 0;
   const visibleChapters = showAllSections ? course.chapters : course.chapters.slice(0, 3);
@@ -121,7 +127,7 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
             {course.title}
           </h1>
           <p className="mt-4 max-w-2xl text-[17px] leading-relaxed text-white/70">
-            {course.description?.slice(0, 220)}
+            {desc.slice(0, 220)}
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <span className="flex items-center gap-1.5 font-semibold text-green-400">
@@ -145,8 +151,8 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
           <section className="rounded-2xl border border-line bg-card p-6 shadow-sm sm:p-8">
             <h2 className="text-xl font-bold text-ink">What you'll learn</h2>
             <ul className="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-2">
-              {(course.description
-                ? course.description.split('. ').slice(0, 6).map((s) => s.trim()).filter(Boolean)
+              {(desc
+                ? desc.split('. ').slice(0, 6).map((s) => s.trim()).filter(Boolean)
                 : ['Build real-world projects with expert guidance', 'Master core concepts step by step', 'Learn industry best practices', 'Prepare for certification']
               ).map((point, i) => (
                 <li key={i} className="flex items-start gap-2.5 text-[15px] leading-relaxed text-ink/75">
@@ -180,13 +186,19 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
                     {open && (
                       <ul className="divide-y divide-line border-t border-line">
                         {ch.lessons.map((l) => (
-                          <li key={l.id} className="flex items-center justify-between gap-3 px-5 py-3.5 text-sm">
-                            <span className="flex min-w-0 items-center gap-2.5">
-                              <span className="text-brand">{l.fileType === 'video' ? <Play className="h-4 w-4" /> : <FileText className="h-4 w-4" />}</span>
-                              <span className="truncate text-ink/80">{l.title}</span>
-                              {l.isPreview && <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-bold text-brand">Preview</span>}
-                            </span>
-                            <span className="shrink-0 text-muted">{l.duration}</span>
+                          <li key={l.id}>
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/learn/${slug}?lesson=${l.id}`)}
+                              className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left text-sm transition hover:bg-surface"
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <span className="text-brand">{l.fileType === 'video' ? <Play className="h-4 w-4" /> : l.fileType === 'audio' ? <Music className="h-4 w-4" /> : <FileText className="h-4 w-4" />}</span>
+                                <span className="truncate text-ink/80">{l.title}</span>
+                                {l.isPreview && <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-bold text-brand">Preview</span>}
+                              </span>
+                              <span className="shrink-0 text-muted">{l.duration}</span>
+                            </button>
                           </li>
                         ))}
                       </ul>
@@ -203,10 +215,10 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
           </section>
 
           {/* Description */}
-          {course.description && (
+          {desc && (
             <section className="mt-10">
               <h2 className="text-xl font-bold text-ink">Description</h2>
-              <p className="mt-3 leading-relaxed text-muted">{course.description}</p>
+              <p className="mt-3 leading-relaxed text-muted">{desc}</p>
               <h3 className="mt-6 font-bold text-ink">Who this course is for:</h3>
               <ul className="mt-2 list-disc space-y-1.5 pl-5 text-muted">
                 <li>Learners looking to build job-ready skills in {course.category?.name ?? 'this subject'}.</li>
@@ -267,12 +279,21 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
         <aside className="lg:col-span-1">
           <div className="lg:sticky lg:top-24">
             <div className="overflow-hidden rounded-2xl border border-line bg-card shadow-lift">
-              <div className="relative aspect-video">
+              <Link
+                href={`/learn/${slug}`}
+                className="group relative block aspect-video"
+                aria-label="Preview this course"
+              >
                 <CourseThumb src={course.thumbnail} seed={course.id} alt={course.title} />
-                <span className="absolute inset-0 grid place-items-center bg-black/25 text-sm font-semibold text-white">
-                  Preview this course
+                <span className="absolute inset-0 grid place-items-center bg-black/30 text-sm font-semibold text-white transition group-hover:bg-black/40">
+                  <span className="flex flex-col items-center gap-2">
+                    <span className="grid h-14 w-14 place-items-center rounded-full bg-white/90 text-ink shadow-lg transition group-hover:scale-105">
+                      <Play className="h-6 w-6 fill-current" />
+                    </span>
+                    Preview this course
+                  </span>
                 </span>
-              </div>
+              </Link>
               <div className="p-6">
                 <div className="flex items-baseline gap-2">
                   <span className="text-3xl font-extrabold text-ink">{priceLabel(course, currency)}</span>

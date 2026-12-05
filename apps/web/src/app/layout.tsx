@@ -34,6 +34,17 @@ const DEFAULT_BRANDING: Branding = {
 };
 
 /**
+ * The public hostname this request was made against. Prefer the proxy-forwarded
+ * host (nginx / Cloudflare / Next's own rewrite) because `Host` is often
+ * rewritten to the internal upstream, which would resolve every tenant to the
+ * platform brand.
+ */
+function requestHost(): string | undefined {
+  const value = headers().get('x-forwarded-host') ?? headers().get('host');
+  return value?.split(',')[0].trim().split(':')[0] || undefined;
+}
+
+/**
  * Resolves branding for whichever tenant this request's host belongs to —
  * folded into the fetch URL itself (not just a header) because Next's fetch
  * Data Cache keys on the URL, not headers. A plain `${base}/branding` here
@@ -46,7 +57,7 @@ async function getBranding(): Promise<Branding> {
   try {
     const base = API_INTERNAL_BASE;
     const devTenant = cookies().get(DEV_TENANT_COOKIE)?.value;
-    const host = headers().get('host')?.split(':')[0];
+    const host = requestHost();
     const params = new URLSearchParams();
     if (devTenant) params.set('devTenant', devTenant);
     else if (host) params.set('host', host);
@@ -101,7 +112,7 @@ async function getAnnouncement(): Promise<Announcement> {
   try {
     const base = API_INTERNAL_BASE;
     const devTenant = cookies().get(DEV_TENANT_COOKIE)?.value;
-    const host = headers().get('host')?.split(':')[0];
+    const host = requestHost();
     const params = new URLSearchParams();
     if (devTenant) params.set('devTenant', devTenant);
     else if (host) params.set('host', host);

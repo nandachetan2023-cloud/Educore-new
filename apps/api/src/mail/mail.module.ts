@@ -10,7 +10,6 @@ import {
   OnModuleInit,
   Post,
   Put,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IsInt, IsOptional, IsString } from 'class-validator';
@@ -125,16 +124,25 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.mailQueueJob.create({ data: { to, subject, html } });
   }
 
-  async prepareInvitation(
-    invitation: { to: string; name: string; role: 'student' | 'instructor'; password: string },
-  ) {
-    const cfg = await this.getConfig();
-    if (!cfg.host) {
-      throw new ServiceUnavailableException(
-        'Email invitations require SMTP. Configure mail settings before inviting a team member.',
-      );
-    }
+  /** True when an SMTP host is configured (runtime setting or env). */
+  async isConfigured() {
+    return !!(await this.getConfig()).host;
+  }
 
+  /**
+   * Renders the invitation email. Never throws when SMTP is missing — the
+   * caller decides whether to queue it, so an account can still be created and
+   * the temporary password handed back to the admin.
+   */
+  async prepareInvitation(
+    invitation: {
+      to: string;
+      name: string;
+      role: 'student' | 'instructor';
+      password: string;
+      brand?: string;
+    },
+  ) {
     const escapeHtml = (value: string) =>
       value.replace(/[&<>"']/g, (character) => ({
         '&': '&amp;',
@@ -146,7 +154,9 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     const name = escapeHtml(invitation.name);
     const role = escapeHtml(invitation.role);
     const password = escapeHtml(invitation.password);
-    const brand = escapeHtml(this.config.get<string>('brand.name') ?? 'EduCore');
+    const brand = escapeHtml(
+      invitation.brand?.trim() || this.config.get<string>('brand.name') || 'EduCore',
+    );
     const webUrl = (this.config.get<string>('webUrl') ?? 'http://localhost:3000').replace(/\/$/, '');
     const loginUrl = `${webUrl}/login`;
     const email: QueuedEmail = {

@@ -32,11 +32,23 @@ class CategoryDto {
 class CategoriesService {
   constructor(private prisma: PrismaService) {}
 
-  list() {
-    return this.prisma.courseCategory.findMany({
+  async list() {
+    const rows = await this.prisma.courseCategory.findMany({
       where: { status: true },
       orderBy: { name: 'asc' },
       include: { children: true, _count: { select: { courses: true } } },
+    });
+    // On the platform domain (no tenant resolved) the scoped Prisma client runs
+    // unscoped and merges every tenant's catalogue, so the same top-level
+    // category (e.g. "Development") can appear once per tenant. Collapse those
+    // by slug — a tenant-scoped request only ever sees its own rows, so this is
+    // a no-op there.
+    const seen = new Set<string>();
+    return rows.filter((row) => {
+      const key = `${row.parentId ?? 'root'}:${row.slug || row.name.toLowerCase()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
     });
   }
 

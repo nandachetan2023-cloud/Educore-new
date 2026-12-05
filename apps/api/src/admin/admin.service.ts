@@ -1,8 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { MailService, QueuedEmail } from '../mail/mail.module';
+import { MailService } from '../mail/mail.module';
 
 /**
  * Back-office operations available only to admins: moderating the publish
@@ -14,6 +14,18 @@ export class AdminService {
     private prisma: PrismaService,
     private mail: MailService,
   ) {}
+
+  /** Prefer the tenant's own name so tenant notifications never show the platform brand. */
+  private async tenantBrand(tenantId: number | null | undefined): Promise<string> {
+    if (tenantId != null) {
+      const tenant = await this.prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { name: true },
+      });
+      if (tenant?.name?.trim()) return tenant.name.trim();
+    }
+    return process.env.BRAND_NAME ?? 'EduCore';
+  }
 
   // ── Instructors ──
   instructors(status?: string) {
@@ -33,7 +45,7 @@ export class AdminService {
     if (!user) throw new NotFoundException('Instructor not found');
     const updated = await this.prisma.user.update({ where: { id }, data: { approveStatus: status } });
 
-    const brand = process.env.BRAND_NAME ?? 'EduCore';
+    const brand = await this.tenantBrand(user.tenantId);
     if (status === 'approved') void this.mail.instructorApproved(user.email, user.name, brand);
     else void this.mail.instructorRejected(user.email, user.name, brand);
 
@@ -280,24 +292,12 @@ export class AdminService {
     if (existingUser) throw new ConflictException('A user with this email already exists');
     if (existingAdmin) throw new ConflictException('An admin with this email already exists');
     const tempPassword = dto.password?.trim() || randomBytes(6).toString('hex');
-    let invitationEmail: QueuedEmail;
-    try {
-      invitationEmail = await this.mail.prepareInvitation({
-        to: email,
-        name: dto.name.trim(),
-        role: dto.role,
-        password: tempPassword,
-      });
-    } catch (error) {
-      if (error instanceof ServiceUnavailableException) {
-        throw new ServiceUnavailableException(
-          'Email invitations are unavailable until SMTP is configured in Admin > Settings > Mail.',
-        );
-      }
-      throw error;
-    }
     const passwordHash = await argon2.hash(tempPassword);
-    const user = await this.prisma.$transaction(async (tx) => {
+    // Email is best-effort: without SMTP the account is still created and the
+    // temp password is returned to the admin so they can share it manually.
+    const emailConfigured = await this.mail.isConfigured();
+
+    const { user, invitationEmailQueued } = await this.prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
         data: {
           name: dto.name.trim(),
@@ -310,12 +310,25 @@ export class AdminService {
         },
         select: {
           id: true, name: true, email: true, image: true, role: true,
-          approveStatus: true, createdAt: true,
+          approveStatus: true, createdAt: true, tenantId: true,
         },
       });
+      if (!emailConfigured) return { user: created, invitationEmailQueued: false };
+
+      const tenant = created.tenantId != null
+        ? await tx.tenant.findUnique({ where: { id: created.tenantId }, select: { name: true } })
+        : null;
+      const brand = tenant?.name?.trim() || process.env.BRAND_NAME || 'EduCore';
+      const invitationEmail = await this.mail.prepareInvitation({
+        to: email,
+        name: dto.name.trim(),
+        role: dto.role,
+        password: tempPassword,
+        brand,
+      });
       await this.mail.queueInvitation(tx, invitationEmail);
-      return created;
+      return { user: created, invitationEmailQueued: true };
     });
-    return { ...user, invitationEmailQueued: true };
+    return { ...user, invitationEmailQueued, tempPassword };
   }
 }

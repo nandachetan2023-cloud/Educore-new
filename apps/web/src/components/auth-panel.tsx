@@ -37,8 +37,9 @@ export function AuthSidePanel() {
 
 export function AuthShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-surface px-4 py-6">
-      <div className="mx-auto w-[75%] min-w-[320px] max-w-5xl">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-surface px-4 py-8">
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-brand/5 via-transparent to-accent/5" aria-hidden />
+      <div className="relative mx-auto w-full max-w-5xl">
         <div className="grid max-h-[90vh] overflow-hidden rounded-3xl border border-line bg-card shadow-lift lg:grid-cols-2">
           <AuthSidePanel />
           <div className="flex items-center justify-center overflow-y-auto px-6 py-8 sm:px-10 lg:px-12">

@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -11,8 +12,12 @@ import { UPLOAD_ROOT } from './uploads/uploads.module';
 
 async function bootstrap() {
   // rawBody is needed so Stripe webhook signatures can be verified.
-  const app = await NestFactory.create(AppModule, { cors: false, rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { cors: false, rawBody: true });
   const config = app.get(ConfigService);
+
+  // Served behind a reverse proxy (nginx/Cloudflare) and Next's /api rewrite:
+  // trust the first hop so req.protocol and req.ip reflect the real request.
+  app.set('trust proxy', 1);
 
   // Serve uploaded files. crossOriginResourcePolicy is relaxed so the web app
   // (different origin) can load images/media from the API.

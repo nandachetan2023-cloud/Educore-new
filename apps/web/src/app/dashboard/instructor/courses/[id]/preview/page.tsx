@@ -117,7 +117,7 @@ export default function CoursePreviewPage({ params }: { params: { id: string } }
                 </div>
                 <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-ink">{course.title}</h1>
                 <p className="mt-1 text-sm text-muted">by {course.instructor.name}{course.instructor.headline ? ` · ${course.instructor.headline}` : ''}</p>
-                <p className="mt-4 whitespace-pre-line text-ink/80">{course.description || 'No description yet.'}</p>
+                <p className="mt-4 whitespace-pre-line text-ink/80">{(course.description ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() || 'No description yet.'}</p>
               </div>
             </div>
 

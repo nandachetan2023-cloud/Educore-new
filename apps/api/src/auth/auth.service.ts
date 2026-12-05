@@ -158,7 +158,7 @@ export class AuthService {
       await this.audit.log({ action: 'auth.login_failed', entity: 'user', meta: { email: dto.email } });
       throw new UnauthorizedException('Invalid credentials');
     }
-    await this.assertTenantActive(user.tenantId);
+    if (user.tenantId != null) await this.assertTenantActive(user.tenantId);
     const rememberMe = dto.rememberMe === true;
     if (user.twoFactorEnabled) {
       const challengeToken = await this.jwt.signAsync(
@@ -364,6 +364,9 @@ export class AuthService {
    * effect immediately rather than waiting out the TTL.
    */
   async assertTenantActive(tenantId: number) {
+    // Platform accounts store tenantId 0 (see schema default) — there is no
+    // tenant above them to suspend, so they are always active.
+    if (!tenantId || tenantId <= 0) return;
     const status = await this.tenantStatusCache.getStatus(tenantId, async () => {
       const tenant = await this.raw.tenant.findUnique({
         where: { id: tenantId },

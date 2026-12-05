@@ -40,6 +40,7 @@ describe('AuthController', () => {
       const dto = {
         name: 'John Doe',
         email: 'john@example.com',
+        phone: '+919999999999',
         password: 'password123',
         confirmPassword: 'password123',
         role: 'student' as const,

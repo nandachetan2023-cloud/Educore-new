@@ -83,6 +83,7 @@ describe('AuthService', () => {
     const dto = {
       name: 'John Doe',
       email: 'john@example.com',
+      phone: '+919999999999',
       password: 'password123',
       confirmPassword: 'password123',
       termsAccepted: 'true',
@@ -213,6 +214,24 @@ describe('AuthService', () => {
       raw.tenant.findUnique.mockResolvedValue({ status: 'suspended' });
 
       await expect(service.loginFrontend(dto)).rejects.toThrow(TenantSuspendedException);
+    });
+
+    it('logs in a platform user (no tenant) without a tenant check', async () => {
+      prisma.user.findFirst.mockResolvedValue({
+        id: 1,
+        email: dto.email,
+        role: 'instructor',
+        tenantId: 0,
+        password: await argon2.hash(dto.password),
+      });
+
+      const result = await service.loginFrontend(dto);
+
+      expect(result).toEqual({
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+        principal: 'instructor',
+      });
     });
   });
 
