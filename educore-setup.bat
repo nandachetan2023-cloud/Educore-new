@@ -288,6 +288,12 @@ if errorlevel 1 (
     exit /b 1
   )
 )
+:: Older bundled packages ship a seed.ts that deletes tenants without
+:: clearing sso_configs first (RESTRICT FK 23001), so re-seeding a DB that
+:: has used the setup wizard fails. Patch the seed in place, then clear
+:: any blocking rows - both are no-ops on already-fixed copies.
+call node -e "const f='prisma/seed.ts',fs=require('fs');try{let s=fs.readFileSync(f,'utf8');if(!s.includes('ssoConfig.deleteMany')&&s.includes('prisma.admin.updateMany')){s=s.replace('await prisma.admin.updateMany({ data: { tenantId: null } });','await prisma.ssoConfig.deleteMany();\n  await prisma.admin.updateMany({ data: { tenantId: null } });');fs.writeFileSync(f,s);console.log('  Patched seed: clear sso_configs before deleting tenants.')}}catch(e){}"
+echo DELETE FROM sso_configs;| "%PRISMA%" db execute --stdin --schema prisma\schema.prisma >nul 2>&1
 call node -e "require('dotenv').config({path:'../../.env'}); require('ts-node').register({transpileOnly:true, compilerOptions:{module:'commonjs'}}); require('./prisma/seed.ts')"
 if errorlevel 1 (
   echo  ERROR: Seed failed - see the error above, then re-run.
