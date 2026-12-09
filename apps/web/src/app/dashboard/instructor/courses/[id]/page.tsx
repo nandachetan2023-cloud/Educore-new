@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { api, tokenStore, ApiError } from '@/lib/api';
 import { useAuth, useBranding } from '@/lib/providers';
-import { embedSrc, hostedKind, parseQuiz, vimeoEmbedUrl, vimeoId, youtubeEmbedUrl, youtubeId, type QuizQuestion } from '@/lib/media';
+import { embedSrc, hostedKind, parseQuiz, vimeoEmbedUrl, vimeoId, youtubeId, type QuizQuestion } from '@/lib/media';
+import YouTubePlayer from '@/components/youtube-player';
 
 interface Lesson {
   id: number;
@@ -101,7 +102,7 @@ const CSS = `
 .lc .section-head{display:flex;align-items:center;gap:8px;padding:12px;background:#fbfbfe;width:100%;border:0;text-align:left}.lc .section-head:hover{background:#f5f3ff}.lc .grip{color:#a0a8b8;cursor:grab;display:inline-flex}.lc .section-name{font-weight:750;flex:1;min-width:0}.lc .section-name span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lc .section-meta{font-size:11px;color:var(--muted);margin-top:3px;font-weight:400}.lc .chev{color:#7a8498}
 .lc .section-foot{display:flex;justify-content:flex-end;gap:4px;padding:6px 8px;border-top:1px solid var(--line);background:#fff}.lc .section-foot button{border:0;background:none;color:var(--muted);font-size:11px;display:flex;align-items:center;gap:4px;padding:4px 6px;border-radius:6px}.lc .section-foot button:hover{color:#e34b5d;background:#fdf0f0}
 .lc .lesson-list{padding:3px 7px 7px}
-.lc .lesson{display:flex;align-items:center;gap:9px;padding:9px 7px;border-radius:8px}.lc .lesson:hover,.lc .lesson.selected{background:#f2efff}.lc .lesson.drop{outline:2px dashed var(--purple2)}.lc .lesson-icon{width:25px;height:25px;border-radius:7px;display:grid;place-items:center;background:#eeeaff;color:var(--purple);font-size:12px;flex-shrink:0}.lc .lesson:nth-child(2) .lesson-icon{background:#e8f3ff;color:var(--blue)}.lc .lesson:nth-child(3) .lesson-icon{background:#fff1e3;color:#ef9a2e}.lc .lesson-name{font-size:12px;flex:1;min-width:0;text-align:left;background:none;border:0;padding:0;color:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lc .lesson.selected .lesson-name{font-weight:700;color:#4a37c8}.lc .duration{font-size:11px;color:var(--muted)}.lc .more{border:0;background:none;color:#8992a4;font-size:14px;padding:2px 6px;border-radius:6px;position:relative}.lc .more:hover{background:#ececf4}
+.lc .lesson{display:flex;align-items:center;gap:9px;padding:9px 7px;border-radius:8px}.lc .lesson:hover,.lc .lesson.selected{background:#f2efff}.lc .lesson.drop{outline:2px dashed var(--purple2)}.lc .lesson-icon{width:25px;height:25px;border-radius:7px;display:grid;place-items:center;background:#eeeaff;color:var(--purple);font-size:12px;flex-shrink:0}.lc .lesson:nth-child(2) .lesson-icon{background:#e8f3ff;color:var(--blue)}.lc .lesson:nth-child(3) .lesson-icon{background:#fff1e3;color:#ef9a2e}.lc .lesson-name{font-size:12px;flex:1;min-width:0;text-align:left;background:none;border:0;padding:0;color:inherit;white-space:normal;overflow:hidden;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}.lc .lesson.selected .lesson-name{font-weight:700;color:#4a37c8}.lc .duration{font-size:11px;color:var(--muted)}.lc .more{border:0;background:none;color:#8992a4;font-size:14px;padding:2px 6px;border-radius:6px;position:relative}.lc .more:hover{background:#ececf4}
 .lc .panel-footer{display:flex;gap:8px;margin-top:13px}.lc .panel-footer .btn{flex:1}
 .lc .editor label{font-weight:700;font-size:12px;display:block;margin:13px 0 7px}.lc .field{width:100%;border:1px solid #d8deea;border-radius:8px;padding:10px 11px;outline:none;background:#fff;color:var(--ink)}.lc .field:focus,.lc .notes:focus{border-color:#9a88ff;box-shadow:0 0 0 3px rgba(128,103,243,.1)}
 .lc .form-row{display:grid;grid-template-columns:1.2fr .8fr;gap:12px}
@@ -123,7 +124,7 @@ const CSS = `
 .lc .lesson-menu{position:relative}
 @media(max-width:1200px){.lc .workspace{grid-template-columns:minmax(260px,.9fr) minmax(370px,1.2fr)}.lc .right-stack{grid-column:1/-1;grid-template-columns:1fr 1fr}.lc .topnav a{padding:9px 8px}.lc .head-actions .btn{padding:9px 10px}}
 @media(max-width:850px){.lc .topbar{padding:0 14px;gap:12px}.lc .topnav{display:none}.lc .search{width:auto;flex:1}.lc .layout{grid-template-columns:60px minmax(0,1fr)}.lc aside{padding:18px 8px}.lc .side-label,.lc .side-link span:last-child,.lc .ai-card,.lc .side-divider{display:none}.lc .side-link{justify-content:center;padding:12px 5px}.lc .main{padding:18px 13px}.lc .course-head{flex-wrap:wrap}.lc .head-actions{width:100%;justify-content:flex-end}.lc .steps{overflow:auto;justify-content:flex-start;gap:12px}.lc .step-line{min-width:25px}.lc .workspace{grid-template-columns:1fr}.lc .right-stack{grid-column:auto;grid-template-columns:1fr 1fr}}
-@media(max-width:560px){.lc .course-thumb{width:82px;height:65px}.lc .course-title h1{font-size:20px}.lc .right-stack{grid-template-columns:1fr}.lc .form-row{grid-template-columns:1fr}.lc .video-preview{height:185px}.lc .step-line{display:none}.lc .step{font-size:11px}.lc .step .num{width:25px;height:25px}.lc .panel{padding:13px}}
+@media(max-width:560px){.lc .course-thumb{width:82px;height:65px}.lc .course-title h1{font-size:20px}.lc .right-stack{grid-template-columns:1fr}.lc .form-row{grid-template-columns:1fr}.lc .video-preview{height:185px}.lc .step-line{display:none}.lc .step{font-size:11px}.lc .step .num{width:25px;height:25px}.lc .panel{padding:13px}.lc .layout{grid-template-columns:minmax(0,1fr)}.lc aside{flex-direction:row;overflow-x:auto;padding:6px 10px;border-right:0;border-bottom:1px solid var(--line);position:sticky;top:66px;z-index:20}.lc aside .side-link{width:auto;flex:0 0 auto;padding:9px 11px}.lc .head-actions{flex-wrap:wrap}.lc .search{display:none}}
 `;
 
 export default function CourseStudioPage({ params }: { params: { id: string } }) {
@@ -485,6 +486,21 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
     // article), so switching type starts the content empty.
     if (selected.filePath.trim() && !confirm('Changing the lesson type clears its current content. Continue?')) return;
     patchSelected({ fileType: preset.fileType, storage: preset.storage, lessonType: preset.lessonType, filePath: '' });
+  };
+
+  // The preview player knows the video's real length: store it so the
+  // curriculum never shows a hand-typed duration that disagrees with the video.
+  const syncDuration = (lessonId: number, seconds: number) => {
+    if (!Number.isFinite(seconds) || seconds < 1) return;
+    const s = Math.floor(seconds);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const ss = String(s % 60).padStart(2, '0');
+    const real = h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+    const lesson = chapters.flatMap((c) => c.lessons).find((l) => l.id === lessonId);
+    if (!lesson || lesson.duration === real) return;
+    setChapters((prev) => prev.map((c) => ({ ...c, lessons: c.lessons.map((l) => (l.id === lessonId ? { ...l, duration: real } : l)) })));
+    api(`/learn/lesson/${lessonId}/duration`, { method: 'POST', body: JSON.stringify({ seconds: s }) }).catch(() => {});
   };
 
   const uploadLessonFile = async (file: File) => {
@@ -1125,7 +1141,7 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
                   </div>
 
                   <label>Lesson Content</label>
-                  <LessonPreview lesson={selected} kind={lessonTypeOf(selected)} />
+                  <LessonPreview lesson={selected} kind={lessonTypeOf(selected)} onDuration={(s) => syncDuration(selected.id, s)} />
 
                   <div className="tabs">
                     <button className={`tab${activeTab === 'content' ? ' active' : ''}`} onClick={() => setActiveTab('content')}>Content</button>
@@ -1355,7 +1371,7 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
  * What learners will see for the lesson, built from the saved link or file.
  * Types without a visual (article, quiz, assignment, live meeting link) show none.
  */
-function LessonPreview({ lesson, kind }: { lesson: Lesson; kind: string }) {
+function LessonPreview({ lesson, kind, onDuration }: { lesson: Lesson; kind: string; onDuration?: (seconds: number) => void }) {
   const box: React.CSSProperties = { aspectRatio: '16 / 9', width: '100%', borderRadius: 10, overflow: 'hidden', background: '#111', marginTop: 8, marginBottom: 14 };
   const empty = (text: string) => (
     <div style={{ ...box, display: 'grid', placeItems: 'center', color: '#c9cfdb', fontSize: 13, padding: 18, textAlign: 'center' }}>{text}</div>
@@ -1369,7 +1385,13 @@ function LessonPreview({ lesson, kind }: { lesson: Lesson; kind: string }) {
 
   if (kind === 'video' || kind === 'live') {
     const hosted = hostedKind(lesson.storage, path);
-    if (hosted === 'youtube') return frame(youtubeEmbedUrl(youtubeId(path)!));
+    if (hosted === 'youtube') {
+      return (
+        <div style={box}>
+          <YouTubePlayer key={path} videoId={youtubeId(path)!} title={lesson.title} onDuration={onDuration} />
+        </div>
+      );
+    }
     if (hosted === 'vimeo') return frame(vimeoEmbedUrl(vimeoId(path)!));
     if (kind === 'live') return null;
     if (/^(https?:)?\//.test(path)) {

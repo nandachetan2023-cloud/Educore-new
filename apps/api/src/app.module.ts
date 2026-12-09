@@ -71,11 +71,13 @@ import { PlatformSettingsModule } from './platform-settings/platform-settings.mo
           const devHeaderRaw = req.headers?.[DEV_TENANT_HEADER];
           const devHeaderId = Number(devHeaderRaw);
           const devTenantId = devHeaderRaw && Number.isFinite(devHeaderId) ? devHeaderId : null;
+          // Last resort, for signed-out storefront reads on the main domain only:
+          // the default workspace (see TenantResolutionMiddleware.storefrontTenant).
           const tenantId =
             user?.tenantId ??
             (user?.adminRole === 'super_admin'
               ? null
-              : req.tenantHost?.id ?? devTenantId) ??
+              : req.tenantHost?.id ?? devTenantId ?? (user ? null : req.storefrontTenant?.id)) ??
             null;
           cls.set(TENANT_CLS_KEY, tenantId);
           cls.set(PRINCIPAL_CLS_KEY, user ?? null);

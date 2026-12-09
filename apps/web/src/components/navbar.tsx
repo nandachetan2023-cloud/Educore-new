@@ -62,7 +62,7 @@ export function Navbar() {
             <Search className="absolute left-4 h-4 w-4 text-muted" />
             <input
               type="search"
-              placeholder="Search for courses, skills, or instructors..."
+              placeholder="Search courses…" aria-label="Search courses"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="w-full rounded-full border border-transparent bg-surface py-2.5 pl-11 pr-4 text-sm text-ink placeholder:text-muted focus:border-brand focus:bg-card focus:outline-none focus:ring-2 focus:ring-brand/20"
@@ -116,7 +116,7 @@ export function Navbar() {
               <Search className="absolute left-4 h-4 w-4 text-muted" />
               <input
                 type="search"
-                placeholder="Search for courses, skills, or instructors..."
+                placeholder="Search courses…" aria-label="Search courses"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 className="w-full rounded-full bg-surface py-2.5 pl-11 pr-4 text-sm text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-brand/30"

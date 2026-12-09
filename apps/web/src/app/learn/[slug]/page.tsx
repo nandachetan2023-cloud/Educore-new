@@ -11,6 +11,7 @@ import { api, downloadFile, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
 import { embedSrc, hostedKind, parseQuiz, vimeoEmbedUrl, vimeoId, youtubeId } from '@/lib/media';
 import QuizPlayer from '@/components/quiz-player';
+import YouTubePlayer from '@/components/youtube-player';
 
 interface PLesson { id: number; title: string; duration: string; fileType: string; completed: boolean; isPreview: boolean }
 interface PChapter { id: number; title: string; lessons: PLesson[] }
@@ -197,22 +198,24 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
 
   // Throttled resume-position checkpoint + auto-complete near the end of playback.
   // Shared by <video> and <audio> — both expose currentTime/duration.
-  const onVideoTimeUpdate = (e: React.SyntheticEvent<HTMLVideoElement | HTMLAudioElement>) => {
+  // Shared by <video>, <audio> and the YouTube player.
+  const onPlaybackProgress = (current: number, duration: number) => {
     if (!active) return;
-    const video = e.currentTarget;
     const now = Date.now();
-    if (now - lastSaveRef.current >= PROGRESS_SAVE_INTERVAL_MS) {
+    if (now - lastSaveRef.current >= PROGRESS_SAVE_INTERVAL_MS && !previewOnlyRef.current) {
       lastSaveRef.current = now;
       api(`/learn/lesson/${active.id}/progress`, {
         method: 'POST',
-        body: JSON.stringify({ seconds: Math.floor(video.currentTime) }),
+        body: JSON.stringify({ seconds: Math.floor(current) }),
       }).catch(() => {});
     }
-    if (!autoCompletedRef.current && video.duration && video.currentTime / video.duration >= AUTO_COMPLETE_THRESHOLD) {
+    if (!autoCompletedRef.current && duration && current / duration >= AUTO_COMPLETE_THRESHOLD) {
       autoCompletedRef.current = true;
       markComplete();
     }
   };
+  const onVideoTimeUpdate = (e: React.SyntheticEvent<HTMLVideoElement | HTMLAudioElement>) =>
+    onPlaybackProgress(e.currentTarget.currentTime, e.currentTarget.duration);
 
   const onVideoEnded = () => {
     if (!autoCompletedRef.current) markComplete();
@@ -345,6 +348,16 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                   <div className={`grid h-full min-h-[320px] place-items-center px-6 text-center text-sm ${isTextPanel ? 'text-muted' : 'text-white/70'}`}>
                     The instructor hasn&apos;t added content to this lesson yet.
                   </div>
+                ) : hosted === 'youtube' ? (
+                  <YouTubePlayer
+                    key={active.id}
+                    videoId={youtubeId(active.filePath)!}
+                    title={active.title}
+                    startAt={active.resumeAt}
+                    onDuration={(s) => reportDuration(active.id, s)}
+                    onProgress={onPlaybackProgress}
+                    onEnded={onVideoEnded}
+                  />
                 ) : hosted ? (
                   <iframe
                     key={active.id}

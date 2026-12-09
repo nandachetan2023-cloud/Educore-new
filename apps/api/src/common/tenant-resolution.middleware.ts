@@ -8,8 +8,22 @@ declare module 'express' {
   interface Request {
     /** Set by this middleware when the request's host resolves to a tenant's custom domain. */
     tenantHost?: { id: number };
+    /**
+     * For a storefront read on a domain that resolves to no tenant (the main
+     * platform domain): the default workspace, the same one a sign-up there
+     * joins. Used only when the request has no signed-in user.
+     */
+    storefrontTenant?: { id: number };
   }
 }
+
+/**
+ * Public storefront reads. On the main domain these must show the default
+ * workspace only: without a tenant they would run unscoped and list every
+ * workspace's courses, including ones a signed-in visitor (who always belongs
+ * to one workspace) can neither open nor buy.
+ */
+const STOREFRONT_READ = /^\/api\/(courses|categories|levels|languages|tags|cms|pages|blog|reviews)(\/|\?|$)/;
 
 /**
  * Resolves `req.tenantHost` from the request's domain, for `@Public()`
@@ -67,7 +81,25 @@ export class TenantResolutionMiddleware implements NestMiddleware {
         break;
       }
     }
+
+    if (!req.tenantHost && req.method === 'GET' && STOREFRONT_READ.test(req.originalUrl ?? req.url)) {
+      const fallback = await this.defaultTenant();
+      if (fallback) req.storefrontTenant = fallback;
+    }
     next();
+  }
+
+  /** First active workspace — must match AuthService.resolveTenantId's sign-up fallback. */
+  private async defaultTenant(): Promise<{ id: number } | null> {
+    const cached = this.cache.get<{ id: number } | null>('__default__');
+    if (cached !== undefined) return cached;
+    const row = await this.raw.tenant.findFirst({
+      where: { status: 'active' },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    this.cache.set('__default__', row ?? null);
+    return row ?? null;
   }
 
   /** `sub.example.com:3004, proxy` -> `sub.example.com`. */

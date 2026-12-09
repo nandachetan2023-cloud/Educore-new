@@ -155,8 +155,9 @@ function CatalogInner() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="What do you want to learn today? Try 'React Development' or 'UI Design'..."
-              className="w-full rounded-full border border-line bg-card py-4 pr-5 text-[15px] text-ink shadow-sm placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+              placeholder="What do you want to learn?"
+              aria-label="Search courses"
+              className="w-full text-ellipsis rounded-full border border-line bg-card py-4 pr-5 text-[15px] text-ink shadow-sm placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
               style={{ paddingLeft: '3.25rem' }}
             />
           </label>
