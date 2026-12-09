@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Get, Inject, Injectable, Module, Param, ParseIntPipe, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Inject, Injectable, Module, Param, ParseIntPipe, Put, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { DEV_TENANT_HEADER } from '../common/tenant-context';
 import { ConfigService } from '@nestjs/config';
 import { Type } from 'class-transformer';
 import {
@@ -72,6 +74,12 @@ export const DEFAULT_LANDING_PLANS: LandingPlan[] = [
 ];
 
 const PLANS_SETTING_KEY = 'landing.plans';
+/** JSON array of the plan ids the Superadmin chose to show on the homepage. Absent = every active plan. */
+const PLAN_SELECTION_KEY = 'landing.planIds';
+
+class PlanSelectionDto {
+  @IsArray() @IsInt({ each: true }) planIds!: number[];
+}
 
 class LandingPlanDto {
   @IsOptional() @IsInt() planId?: number | null;
@@ -311,11 +319,17 @@ export class BrandingService {
       saved = await this.syncPlans(DEFAULT_LANDING_PLANS.map((p) => ({ ...p })));
     }
 
+    const selected = await this.getPlanSelection(tenantId);
     const dbPlans = await this.raw.plan.findMany({
-      where: { isActive: true },
+      where: selected ? { isActive: true, id: { in: selected } } : { isActive: true },
       orderBy: { priceMonthly: 'asc' },
     });
-    if (!dbPlans.length) return saved;
+    // An explicit selection is authoritative — choosing no plans hides the table.
+    if (selected) {
+      if (!dbPlans.length) return [];
+    } else if (!dbPlans.length) {
+      return saved;
+    }
 
     const byPlanId = new Map(saved.filter((p) => p.planId != null).map((p) => [p.planId as number, p]));
     const byName = new Map(saved.map((p) => [p.name, p]));
@@ -335,6 +349,36 @@ export class BrandingService {
         highlight: Boolean(pres?.highlight),
       };
     });
+  }
+
+  /** The saved homepage plan selection, or null when none was saved (= show every active plan). */
+  async getPlanSelection(tenantId: number | null): Promise<number[] | null> {
+    const row = await this.raw.setting.findFirst({ where: { tenantId, key: PLAN_SELECTION_KEY } });
+    if (!row?.value) return null;
+    try {
+      const parsed = JSON.parse(row.value);
+      return Array.isArray(parsed) ? parsed.filter((v): v is number => Number.isInteger(v)) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async updatePlanSelection(tenantId: number | null, planIds: number[]): Promise<number[]> {
+    const ids = [...new Set(planIds)];
+    if (ids.length) {
+      const found = await this.raw.plan.findMany({ where: { id: { in: ids } }, select: { id: true } });
+      const foundIds = new Set(found.map((f) => f.id));
+      const missing = ids.filter((id) => !foundIds.has(id));
+      if (missing.length) throw new BadRequestException(`Unknown plan id(s): ${missing.join(', ')}`);
+    }
+    const value = JSON.stringify(ids);
+    const existing = await this.raw.setting.findFirst({ where: { tenantId, key: PLAN_SELECTION_KEY } });
+    if (existing) {
+      await this.raw.setting.update({ where: { id: existing.id }, data: { value } });
+    } else {
+      await this.raw.setting.create({ data: { tenantId, key: PLAN_SELECTION_KEY, value } });
+    }
+    return ids;
   }
 
   async updatePlans(tenantId: number | null, plans: LandingPlanDto[]): Promise<LandingPlan[]> {
@@ -407,19 +451,48 @@ export class BrandingController {
 
   @Public()
   @Get('landing/plans')
-  async plans(@Query('host') host?: string, @Query('devTenant') devTenant?: string) {
-    const devTenantId = devTenant ? Number(devTenant) : undefined;
-    const tenantId = await this.branding.resolveTenantIdPublic(
-      host,
-      Number.isFinite(devTenantId as number) ? devTenantId : undefined,
-    );
-    return this.branding.getPlans(tenantId);
+  async plans(
+    @Req() req: Request,
+    @Query('host') host?: string,
+    @Query('devTenant') devTenant?: string,
+  ) {
+    // The browser sends its site as X-Tenant-Domain / X-Tenant-Id (resolved
+    // into req.tenantHost by TenantResolutionMiddleware); ?host= / ?devTenant=
+    // are for server-side callers.
+    const devRaw = devTenant ?? (req.headers[DEV_TENANT_HEADER] as string | undefined);
+    const devTenantId = devRaw ? Number(devRaw) : undefined;
+    const tenantId =
+      req.tenantHost?.id ??
+      (await this.branding.resolveTenantIdPublic(
+        host,
+        Number.isFinite(devTenantId as number) ? devTenantId : undefined,
+      ));
+    // These are the platform's workspace plans (what a tenant pays the
+    // platform). They are marketed on the platform's own homepage only — a
+    // tenant's storefront serves learners, who buy courses, not these plans.
+    if (tenantId != null) return [];
+    return this.branding.getPlans(null);
   }
 
   @Roles(Principal.ADMIN)
   @Get('admin/landing/plans')
   myPlans(@CurrentUser('tenantId') tenantId: number | null) {
     return this.branding.getPlans(tenantId ?? null);
+  }
+
+  // Which plans the platform homepage pricing table shows (Superadmin).
+  @Roles(Principal.ADMIN)
+  @SuperAdmin()
+  @Get('admin/landing/plan-selection')
+  async planSelection() {
+    return { planIds: await this.branding.getPlanSelection(null) };
+  }
+
+  @Roles(Principal.ADMIN)
+  @SuperAdmin()
+  @Put('admin/landing/plan-selection')
+  async savePlanSelection(@Body() dto: PlanSelectionDto) {
+    return { planIds: await this.branding.updatePlanSelection(null, dto.planIds) };
   }
 
   @Roles(Principal.ADMIN)

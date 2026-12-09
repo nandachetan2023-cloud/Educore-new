@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -8,29 +8,7 @@ import { useAuth } from '@/lib/providers';
 import { ImageUpload } from '@/components/image-upload';
 import type { Branding, PlanRow } from '@/lib/types';
 
-type DomainStatus = 'none' | 'pending' | 'verified' | 'failed';
-
-interface DomainInfo {
-  customDomain: string | null;
-  domainStatus: DomainStatus;
-  verificationRecord: { name: string; type: string; value: string } | null;
-}
-
-const DOMAIN_STATUS_STYLE: Record<DomainStatus, string> = {
-  none: 'bg-gray-500/15 text-gray-500',
-  pending: 'bg-amber-500/15 text-amber-600',
-  failed: 'bg-red-500/15 text-red-500',
-  verified: 'bg-green-500/15 text-green-600',
-};
-
-const DOMAIN_STATUS_LABEL: Record<DomainStatus, string> = {
-  none: 'Not set',
-  pending: 'Pending verification',
-  failed: 'Verification failed',
-  verified: 'Verified',
-};
-
-/** Formats a DB plan's minor-unit amount in its own currency ($ or â‚¹). */
+/** Formats a DB plan's minor-unit amount in its own currency ($ or ₹). */
 function planPrice(amountMinor: number, currency: string): string {
   try {
     return new Intl.NumberFormat(undefined, {
@@ -42,6 +20,12 @@ function planPrice(amountMinor: number, currency: string): string {
   }
 }
 
+/**
+ * The platform's own white label (Super Admin). This is the brand on the main
+ * platform domain — and on any tenant domain that isn't verified yet. Each
+ * tenant's own branding and custom domain are managed per tenant, under
+ * Tenants.
+ */
 export default function WhiteLabelPage() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
@@ -49,37 +33,43 @@ export default function WhiteLabelPage() {
   const [form, setForm] = useState<Branding>({
     name: '', logo: '', favicon: '', primaryColor: '#4f46e5', secondaryColor: '#0ea5e9', currency: 'INR', commissionRate: 20,
   });
-  const [domain, setDomain] = useState<DomainInfo | null>(null);
-  const [domainInput, setDomainInput] = useState('');
   const [loading, setLoading] = useState(true);
-  // Active DB plans feed the storefront pricing table automatically (synced
-  // server-side) — there is no manual landing-plan editing here anymore.
+  const [loadErr, setLoadErr] = useState(false);
+  // Active DB plans feed the platform homepage pricing table automatically
+  // (synced server-side) — there is no manual plan editing here.
   const [dbPlans, setDbPlans] = useState<PlanRow[]>([]);
+  // Plans chosen for the homepage pricing table (null until loaded).
+  const [selected, setSelected] = useState<Set<number> | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const [domainBusy, setDomainBusy] = useState(false);
-  const [domainMsg, setDomainMsg] = useState<string | null>(null);
-  const [domainErr, setDomainErr] = useState<string | null>(null);
-
   useEffect(() => {
     if (authLoading) return;
     if (!user || user.principal !== 'admin' || user.adminRole !== 'super_admin') { router.push('/login?next=/dashboard/superadmin/white-label'); return; }
+    // Loaded independently: one failing request must never leave the form on
+    // blank defaults (saving that would overwrite the real platform branding).
     Promise.all([
-      api<Branding>('/admin/branding'),
-      api<DomainInfo>('/admin/domain'),
-      api<PlanRow[]>('/admin/plans').catch(() => [] as PlanRow[]),
-    ]).then(([b, d, rows]) => {
-      setForm(b);
-      setDomain(d);
-      setDomainInput(d.customDomain ?? '');
-      setDbPlans(rows);
-    }).catch(() => {}).finally(() => setLoading(false));
+      api<Branding>('/admin/branding').then(setForm).catch(() => setLoadErr(true)),
+      Promise.all([
+        api<PlanRow[]>('/admin/plans'),
+        api<{ planIds: number[] | null }>('/admin/landing/plan-selection'),
+      ]).then(([plans, sel]) => {
+        setDbPlans(plans);
+        // No saved selection yet = every active plan is shown.
+        setSelected(new Set(sel.planIds ?? plans.filter((p) => p.isActive).map((p) => p.id)));
+      }).catch(() => {}),
+    ]).finally(() => setLoading(false));
   }, [user, authLoading]);
 
   const set = (k: keyof Branding) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const activePlans = dbPlans.filter((p) => p.isActive);
+  const togglePlan = (id: number) => setSelected((s) => {
+    const next = new Set(s ?? []);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   const save = async () => {
     setBusy(true); setMsg(null); setErr(null);
@@ -88,7 +78,13 @@ export default function WhiteLabelPage() {
         method: 'PUT',
         body: JSON.stringify({ ...form, commissionRate: String(form.commissionRate) }),
       });
-      setMsg('Brand settings saved. Applying…');
+      if (selected) {
+        await api('/admin/landing/plan-selection', {
+          method: 'PUT',
+          body: JSON.stringify({ planIds: activePlans.filter((p) => selected.has(p.id)).map((p) => p.id) }),
+        });
+      }
+      setMsg('Saved. Applying…');
       setTimeout(() => window.location.assign('/dashboard/superadmin/white-label'), 700);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Failed to save');
@@ -97,60 +93,40 @@ export default function WhiteLabelPage() {
   };
 
   const reset = async () => {
-    if (!confirm('Reset all branding to the platform defaults?')) return;
+    if (!confirm('Reset the platform branding to the defaults?')) return;
     await api('/admin/branding/reset', { method: 'PUT' });
     window.location.assign('/dashboard/superadmin/white-label');
   };
 
-  const setDomainSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setDomainBusy(true); setDomainMsg(null); setDomainErr(null);
-    try {
-      const d = await api<DomainInfo>('/admin/domain', { method: 'POST', body: JSON.stringify({ domain: domainInput }) });
-      setDomain(d);
-      setDomainMsg('Domain saved — add the DNS record below, then verify.');
-    } catch (e) {
-      setDomainErr(e instanceof ApiError ? e.message : 'Failed to save domain');
-    } finally {
-      setDomainBusy(false);
-    }
-  };
-
-  const verifyDomain = async () => {
-    setDomainBusy(true); setDomainMsg(null); setDomainErr(null);
-    try {
-      const d = await api<DomainInfo>('/admin/domain/verify', { method: 'POST' });
-      setDomain(d);
-      setDomainMsg(d.domainStatus === 'verified' ? 'Domain verified!' : "Couldn't find that TXT record yet — DNS changes can take a while to propagate. Try again shortly.");
-    } catch (e) {
-      setDomainErr(e instanceof ApiError ? e.message : 'Failed to verify domain');
-    } finally {
-      setDomainBusy(false);
-    }
-  };
-
-  const copy = (text: string) => navigator.clipboard?.writeText(text).catch(() => {});
-
   if (authLoading || loading) return <div className="container-page py-20 text-center text-muted">Loading…</div>;
 
-  const domainStatus = domain?.domainStatus ?? 'none';
-  const previewHost = domain?.customDomain || 'yourbrand.example.com';
+  const previewHost = typeof window !== 'undefined' ? window.location.host : 'your-platform.com';
 
   return (
     <div className="container-page max-w-6xl py-10">
       <Link href="/dashboard/superadmin" className="text-sm text-muted hover:text-brand">← Platform console</Link>
       <h1 className="mt-3 text-3xl font-extrabold">White label</h1>
-      <p className="mt-1 text-muted">Your brand identity and custom domain — how your students and instructors see this platform.</p>
+      <p className="mt-1 max-w-3xl text-muted">
+        The platform&apos;s own brand: what visitors see on the main platform domain, and on any tenant domain
+        that isn&apos;t verified yet. Each tenant&apos;s students and instructors see that tenant&apos;s own
+        branding, set under <Link href="/dashboard/superadmin/tenants" className="font-semibold text-brand hover:underline">Tenants</Link>.
+      </p>
+
+      {loadErr && (
+        <p className="mt-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">
+          Couldn&apos;t load the current branding. Reload the page before saving, or the saved brand will be replaced with these blank fields.
+        </p>
+      )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="space-y-6">
           {/* Brand Identity */}
           <div className="card space-y-6 p-6">
-            <h2 className="font-bold">Brand identity</h2>
+            <h2 className="font-bold">Platform brand</h2>
 
             <div>
-              <label className="label">Company / brand name</label>
-              <input className="input" value={form.name} onChange={(e) => set('name')(e.target.value)} placeholder="Your Brand" />
+              <label className="label">Platform name</label>
+              <input className="input" value={form.name} onChange={(e) => set('name')(e.target.value)} placeholder="Your platform" />
             </div>
 
             <div className="grid gap-5 sm:grid-cols-2">
@@ -178,83 +154,59 @@ export default function WhiteLabelPage() {
             </div>
           </div>
 
-          {/* Landing page plans — synced from Plans */}
+          {/* Homepage plans — synced from Plans */}
           <div className="card space-y-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-bold">Landing page plans</h2>
-                <p className="mt-1 text-sm text-muted">The pricing table shown on the storefront homepage. It syncs automatically from Plans — visitors can only select a plan there; names, prices and currencies are managed under Plans.</p>
+                <h2 className="font-bold">Homepage plans</h2>
+                <p className="mt-1 text-sm text-muted">
+                  Select the plans shown in the &ldquo;Launch your own branded academy&rdquo; pricing table on the
+                  platform homepage. Names, monthly prices and currencies come from each plan. A visitor&apos;s
+                  plan button opens the contact form with that plan filled in. Tenant sites never show this table.
+                </p>
               </div>
-              <Link href="/dashboard/superadmin/plans" className="btn-ghost shrink-0">Manage plans</Link>
+              {selected && activePlans.length > 0 && (
+                <span className="shrink-0 text-sm font-semibold text-muted">{activePlans.filter((p) => selected.has(p.id)).length} of {activePlans.length} selected</span>
+              )}
             </div>
-            {dbPlans.filter((p) => p.isActive).length === 0 ? (
-              <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700">No active plans yet — create one under Plans and it will appear here automatically.</p>
+            {activePlans.length === 0 ? (
+              <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
+                No active plans to select. Create one under{' '}
+                <Link href="/dashboard/superadmin/plans" className="font-semibold underline">Plans</Link> first.
+              </p>
             ) : (
-              <ul className="divide-y divide-line rounded-xl border border-line">
-                {dbPlans.filter((p) => p.isActive).map((dp) => (
-                  <li key={dp.id} className="flex items-center justify-between px-4 py-3 text-sm">
-                    <span className="font-semibold text-ink">{dp.name}</span>
-                    <span className="text-muted">{planPrice(dp.priceMonthly, dp.currency)}/mo · {dp.currency.toUpperCase()}</span>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul className="divide-y divide-line rounded-xl border border-line">
+                  {activePlans.map((dp) => (
+                    <li key={dp.id}>
+                      <label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-line/30">
+                        <input type="checkbox" className="h-4 w-4 accent-brand"
+                          checked={selected?.has(dp.id) ?? false} disabled={!selected}
+                          onChange={() => togglePlan(dp.id)} />
+                        <span className="flex-1 font-semibold text-ink">{dp.name}</span>
+                        <span className="text-muted">{planPrice(dp.priceMonthly, dp.currency)}/mo · {dp.currency.toUpperCase()}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                {selected && activePlans.every((p) => !selected.has(p.id)) && (
+                  <p className="text-sm text-amber-700">No plans selected — the homepage pricing table will be hidden.</p>
+                )}
+                <p className="text-xs text-muted">Saved with &ldquo;Save changes&rdquo;.</p>
+              </>
             )}
           </div>
 
-          {/* Custom Domain */}
+          {/* Domains */}
           <div className="card p-6">
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold">Custom domain</h2>
-              <span className={`badge ${DOMAIN_STATUS_STYLE[domainStatus]}`}>{DOMAIN_STATUS_LABEL[domainStatus]}</span>
-            </div>
-            <p className="mt-1 text-sm text-muted">Serve your site on your own domain instead of the shared platform URL.</p>
-
-            {(domainStatus === 'pending' || domainStatus === 'failed') && domain?.customDomain && (
-              <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700">
-                <strong>SSL / HTTPS will not work</strong> until this domain is verified. Visitors will see{' '}
-                <code className="rounded bg-amber-500/15 px-1 font-mono text-xs">ERR_SSL_PROTOCOL_ERROR</code> until you
-                add the DNS TXT record below and click <strong>Verify domain</strong>.
-              </div>
-            )}
-
-            {domainMsg && <p className="mt-4 rounded-lg bg-green-500/10 px-3 py-2 text-sm text-green-600">{domainMsg}</p>}
-            {domainErr && <p className="mt-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">{domainErr}</p>}
-
-            <form onSubmit={setDomainSubmit} className="mt-4 flex gap-3">
-              <input
-                required
-                className="input flex-1"
-                placeholder="learn.yourbrand.com"
-                value={domainInput}
-                onChange={(e) => setDomainInput(e.target.value)}
-              />
-              <button disabled={domainBusy} className="btn-primary shrink-0">
-                {domainBusy ? 'Saving…' : domain?.customDomain ? 'Change' : 'Set domain'}
-              </button>
-            </form>
-
-            {domain?.verificationRecord && domainStatus !== 'verified' && (
-              <div className="mt-5 space-y-3 border-t border-line pt-5">
-                <p className="text-sm text-muted">
-                  Add this TXT record at your DNS provider to prove ownership, then verify. DNS changes can take
-                  anywhere from a few minutes to a few hours to propagate.
-                </p>
-                <DnsField label="Type" value={domain.verificationRecord.type} onCopy={copy} />
-                <DnsField label="Name / Host" value={domain.verificationRecord.name} onCopy={copy} />
-                <DnsField label="Value" value={domain.verificationRecord.value} onCopy={copy} />
-                <button onClick={verifyDomain} disabled={domainBusy} className="btn-primary">
-                  {domainBusy ? 'Checking…' : 'Verify domain'}
-                </button>
-              </div>
-            )}
-
-            {domainStatus === 'verified' && (
-              <p className="mt-5 border-t border-line pt-5 text-sm text-muted">
-                Ownership verified — point <strong>{domain?.customDomain}</strong>'s A/CNAME record at your hosting
-                to start serving traffic there. TLS/SSL certificate setup is a separate infrastructure step, not
-                automated here.
-              </p>
-            )}
+            <h2 className="font-bold">Domains</h2>
+            <p className="mt-1 text-sm text-muted">
+              The platform&apos;s own domain is set where the platform is deployed (hosting and DNS), not here. Custom
+              domains belong to tenants: open a tenant under{' '}
+              <Link href="/dashboard/superadmin/tenants" className="font-semibold text-brand hover:underline">Tenants</Link>{' '}
+              to set its domain, get its DNS record and verify it. Until a tenant&apos;s domain is verified, that domain
+              shows this platform brand and HTTPS won&apos;t work there.
+            </p>
           </div>
         </div>
 
@@ -277,7 +229,7 @@ export default function WhiteLabelPage() {
                     {form.name?.[0] ?? 'Y'}
                   </span>
                 )}
-                <span className="truncate text-sm font-extrabold">{form.name || 'Your Brand'}</span>
+                <span className="truncate text-sm font-extrabold">{form.name || 'Your platform'}</span>
               </div>
               <div className="mt-3 flex justify-end">
                 <span className="rounded-lg px-3 py-1.5 text-[11px] font-semibold text-white" style={{ background: form.primaryColor }}>
@@ -296,7 +248,7 @@ export default function WhiteLabelPage() {
           {msg && <p className="rounded-lg bg-green-500/10 px-3 py-2 text-sm text-green-600">{msg}</p>}
           {err && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">{err}</p>}
 
-          <button onClick={save} disabled={busy} className="btn-primary w-full">{busy ? 'Saving…' : 'Save brand settings'}</button>
+          <button onClick={save} disabled={busy || loadErr} className="btn-primary w-full">{busy ? 'Saving…' : 'Save changes'}</button>
           <button onClick={reset} className="btn-ghost w-full">Reset to defaults</button>
         </div>
       </div>
@@ -311,18 +263,6 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
       <div className="flex items-center gap-3">
         <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-11 w-14 cursor-pointer rounded-lg border border-line bg-card" />
         <input className="input" value={value} onChange={(e) => onChange(e.target.value)} />
-      </div>
-    </div>
-  );
-}
-
-function DnsField({ label, value, onCopy }: { label: string; value: string; onCopy: (v: string) => void }) {
-  return (
-    <div>
-      <label className="label">{label}</label>
-      <div className="flex items-center gap-2">
-        <code className="input flex-1 overflow-x-auto whitespace-nowrap text-xs">{value}</code>
-        <button type="button" onClick={() => onCopy(value)} className="btn-ghost shrink-0 px-3 py-2 text-sm">Copy</button>
       </div>
     </div>
   );

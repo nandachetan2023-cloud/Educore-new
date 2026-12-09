@@ -183,13 +183,13 @@ export default function HomePage() {
         <section id="plans" className="border-t border-line bg-card pt-8 pb-16 lg:pt-10 lg:pb-20">
           <div className="container-page">
             <div className="mx-auto max-w-2xl text-center">
-              <span className="section-pill">Plans &amp; pricing</span>
+              <span className="section-pill">Plans for academies &amp; teams</span>
               <h2 className="mt-2 font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-                Pick the plan that fits your learning
+                Launch your own branded academy
               </h2>
               <p className="mt-2 pb-8 text-muted">
-                Start free, unlock everything, or upskill your whole team. Every plan includes the
-                {' '}{brandName} course library.
+                Your own site, logo and domain on {brandName}, with the course builder, payments and
+                learner management included. Pick a plan and our team will set up your workspace.
               </p>
             </div>
 
@@ -233,13 +233,9 @@ export default function HomePage() {
                     ))}
                   </ul>
                   <Link
-                    href={
-                      // Plan CTAs always go through sign-in; the intended page is
-                      // kept as `next` so users continue there after logging in.
-                      (plan.ctaHref || '/login').startsWith('/login')
-                        ? plan.ctaHref || '/login'
-                        : `/login?next=${encodeURIComponent(plan.ctaHref || '/courses')}`
-                    }
+                    // A workspace plan is set up by the platform team: the button
+                    // opens the contact form with the chosen plan filled in.
+                    href={`/contact?plan=${encodeURIComponent(plan.name)}`}
                     className={`mt-7 block rounded-full py-3 text-center text-sm font-bold transition ${
                       plan.highlight
                         ? 'bg-white text-brand hover:bg-white/90'

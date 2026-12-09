@@ -52,10 +52,22 @@ export default function ContactPage() {
   const [sent, setSent] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  // Arriving from a pricing-table button (/contact?plan=Growth): it's a plan enquiry.
+  const [plan, setPlan] = useState<string | null>(null);
+
   useEffect(() => {
     api<Record<string, string>>('/cms/settings', { auth: false })
       .then((s) => setSettings(s as ContactSettings))
       .catch(() => {});
+    const chosen = new URLSearchParams(window.location.search).get('plan')?.trim().slice(0, 80);
+    if (chosen) {
+      setPlan(chosen);
+      setForm((f) => ({
+        ...f,
+        subject: f.subject || `${chosen} plan enquiry`,
+        message: f.message || `I'm interested in the ${chosen} plan for our academy.`,
+      }));
+    }
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -69,9 +81,15 @@ export default function ContactPage() {
         auth: false,
       });
       // Also capture as a platform lead for the Super Admin pipeline (best-effort).
+      // Only fields the leads API accepts (it rejects unknown ones, e.g. subject).
       await api('/leads', {
         method: 'POST',
-        body: JSON.stringify({ ...form, source: 'contact' }),
+        body: JSON.stringify({
+          name: form.name,
+          email: form.email,
+          message: form.subject ? `${form.subject}\n\n${form.message}` : form.message,
+          source: plan ? 'pricing' : 'contact',
+        }),
         auth: false,
       }).catch(() => {});
       setSent(true);
