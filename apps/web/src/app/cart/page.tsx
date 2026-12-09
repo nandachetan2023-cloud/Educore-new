@@ -64,8 +64,18 @@ export default function CartPage() {
   const currency = branding?.currency ?? 'INR';
   const fmt = (n: number) => new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(n);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Surface load failures instead of showing a misleading "cart is empty".
   const load = () => {
-    api<CartResponse>('/cart').then(setCart).catch(() => setCart(null)).finally(() => setLoading(false));
+    setLoadError(null);
+    api<CartResponse>('/cart')
+      .then(setCart)
+      .catch((e) => {
+        setCart(null);
+        setLoadError(e instanceof ApiError ? e.message : 'Could not load your cart. Please try again.');
+      })
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -207,13 +217,20 @@ export default function CartPage() {
 
         {!cart || cart.items.length === 0 ? (
           <div className="mt-8 rounded-2xl border border-line bg-card p-16 text-center shadow-sm">
-            <p className="text-muted">Your cart is empty.</p>
+            {loadError ? (
+              <>
+                <p className="text-red-600">{loadError}</p>
+                <button onClick={load} className="btn-ghost mt-5 rounded-full">Retry</button>
+              </>
+            ) : (
+              <p className="text-muted">Your cart is empty.</p>
+            )}
             <Link href="/courses" className="btn-primary mt-5 rounded-full">Browse courses</Link>
           </div>
         ) : (
-          <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_380px]">
+          <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
             {/* ── Left: payment method ── */}
-            <div>
+            <div className="min-w-0">
               <h2 className="text-lg font-bold text-ink">Choose Payment Method</h2>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 {gateways?.stripe !== false && (

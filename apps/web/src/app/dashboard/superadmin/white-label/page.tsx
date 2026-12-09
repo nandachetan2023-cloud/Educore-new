@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -6,19 +6,7 @@ import { useRouter } from 'next/navigation';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
 import { ImageUpload } from '@/components/image-upload';
-import type { Branding } from '@/lib/types';
-
-export interface LandingPlan {
-  name: string;
-  tagline: string;
-  price: number;
-  currency: string;
-  period: string;
-  features: string[];
-  ctaLabel: string;
-  ctaHref: string;
-  highlight: boolean;
-}
+import type { Branding, PlanRow } from '@/lib/types';
 
 type DomainStatus = 'none' | 'pending' | 'verified' | 'failed';
 
@@ -42,6 +30,18 @@ const DOMAIN_STATUS_LABEL: Record<DomainStatus, string> = {
   verified: 'Verified',
 };
 
+/** Formats a DB plan's minor-unit amount in its own currency ($ or â‚¹). */
+function planPrice(amountMinor: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: (currency || 'inr').toUpperCase(),
+    }).format(amountMinor / 100);
+  } catch {
+    return `${(currency || 'inr').toUpperCase()} ${(amountMinor / 100).toFixed(2)}`;
+  }
+}
+
 export default function WhiteLabelPage() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
@@ -52,10 +52,9 @@ export default function WhiteLabelPage() {
   const [domain, setDomain] = useState<DomainInfo | null>(null);
   const [domainInput, setDomainInput] = useState('');
   const [loading, setLoading] = useState(true);
-  const [plans, setPlans] = useState<LandingPlan[]>([]);
-  const [plansMsg, setPlansMsg] = useState<string | null>(null);
-  const [plansErr, setPlansErr] = useState<string | null>(null);
-  const [plansBusy, setPlansBusy] = useState(false);
+  // Active DB plans feed the storefront pricing table automatically (synced
+  // server-side) — there is no manual landing-plan editing here anymore.
+  const [dbPlans, setDbPlans] = useState<PlanRow[]>([]);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -71,33 +70,14 @@ export default function WhiteLabelPage() {
     Promise.all([
       api<Branding>('/admin/branding'),
       api<DomainInfo>('/admin/domain'),
-      api<LandingPlan[]>('/admin/landing/plans'),
-    ]).then(([b, d, p]) => {
+      api<PlanRow[]>('/admin/plans').catch(() => [] as PlanRow[]),
+    ]).then(([b, d, rows]) => {
       setForm(b);
       setDomain(d);
       setDomainInput(d.customDomain ?? '');
-      setPlans(p ?? []);
+      setDbPlans(rows);
     }).catch(() => {}).finally(() => setLoading(false));
   }, [user, authLoading]);
-
-  const setPlan = (index: number, patch: Partial<LandingPlan>) =>
-    setPlans((list) => list.map((p, i) => (i === index ? { ...p, ...patch } : p)));
-
-  const savePlans = async () => {
-    setPlansBusy(true); setPlansMsg(null); setPlansErr(null);
-    try {
-      const saved = await api<LandingPlan[]>('/admin/landing/plans', {
-        method: 'PUT',
-        body: JSON.stringify({ plans }),
-      });
-      setPlans(saved);
-      setPlansMsg('Landing plans saved — the storefront pricing table is updated.');
-    } catch (e) {
-      setPlansErr(e instanceof ApiError ? e.message : 'Failed to save the plans');
-    } finally {
-      setPlansBusy(false);
-    }
-  };
 
   const set = (k: keyof Branding) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -198,86 +178,27 @@ export default function WhiteLabelPage() {
             </div>
           </div>
 
-          {/* Landing page plans */}
-          <div className="card space-y-5 p-6">
+          {/* Landing page plans — synced from Plans */}
+          <div className="card space-y-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-bold">Landing page plans</h2>
-                <p className="mt-1 text-sm text-muted">The pricing table shown on the storefront homepage.</p>
+                <p className="mt-1 text-sm text-muted">The pricing table shown on the storefront homepage. It syncs automatically from Plans — visitors can only select a plan there; names, prices and currencies are managed under Plans.</p>
               </div>
-              <button onClick={savePlans} disabled={plansBusy} className="btn-primary shrink-0">
-                {plansBusy ? 'Saving…' : 'Save plans'}
-              </button>
+              <Link href="/dashboard/superadmin/plans" className="btn-ghost shrink-0">Manage plans</Link>
             </div>
-
-            {plansMsg && <p className="rounded-lg bg-green-500/10 px-3 py-2 text-sm text-green-600">{plansMsg}</p>}
-            {plansErr && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">{plansErr}</p>}
-
-            <div className="space-y-4">
-              {plans.map((plan, i) => (
-                <div key={i} className="rounded-xl border border-line p-4">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="label">Plan name</label>
-                      <input className="input" value={plan.name} onChange={(e) => setPlan(i, { name: e.target.value })} />
-                    </div>
-                    <div>
-                      <label className="label">Tagline</label>
-                      <input className="input" value={plan.tagline} onChange={(e) => setPlan(i, { tagline: e.target.value })} />
-                    </div>
-                    <div className="grid grid-cols-3 gap-3">
-                      <div>
-                        <label className="label">Price</label>
-                        <input type="number" min="0" step="1" className="input" value={plan.price} onChange={(e) => setPlan(i, { price: Number(e.target.value) })} />
-                      </div>
-                      <div>
-                        <label className="label">Currency</label>
-                        <select className="input" value={plan.currency} onChange={(e) => setPlan(i, { currency: e.target.value })}>
-                          {['INR', 'USD', 'EUR', 'GBP', 'AED', 'AUD', 'CAD', 'SGD'].map((c) => <option key={c} value={c}>{c}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="label">Period</label>
-                        <input className="input" value={plan.period} placeholder="per year" onChange={(e) => setPlan(i, { period: e.target.value })} />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="label">Button label</label>
-                        <input className="input" value={plan.ctaLabel} onChange={(e) => setPlan(i, { ctaLabel: e.target.value })} />
-                      </div>
-                      <div>
-                        <label className="label">Button link</label>
-                        <input className="input" value={plan.ctaHref} placeholder="/courses" onChange={(e) => setPlan(i, { ctaHref: e.target.value })} />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-4">
-                    <label className="label">Features (one per line)</label>
-                    <textarea
-                      rows={4}
-                      className="input"
-                      value={plan.features.join('\n')}
-                      onChange={(e) => setPlan(i, { features: e.target.value.split('\n') })}
-                    />
-                  </div>
-                  <label className="mt-3 flex items-center gap-2 text-sm text-ink">
-                    <input type="checkbox" checked={plan.highlight} onChange={(e) => setPlan(i, { highlight: e.target.checked })} className="h-4 w-4 rounded accent-[var(--brand-primary)]" />
-                    Highlight as “Most popular”
-                  </label>
-                </div>
-              ))}
-            </div>
-
-            <button
-              className="btn-ghost"
-              onClick={() => setPlans((list) => [...list, {
-                name: 'New plan', tagline: '', price: 0, currency: form.currency || 'INR', period: 'per month',
-                features: [], ctaLabel: 'Get started', ctaHref: '/courses', highlight: false,
-              }])}
-            >
-              ＋ Add plan
-            </button>
+            {dbPlans.filter((p) => p.isActive).length === 0 ? (
+              <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700">No active plans yet — create one under Plans and it will appear here automatically.</p>
+            ) : (
+              <ul className="divide-y divide-line rounded-xl border border-line">
+                {dbPlans.filter((p) => p.isActive).map((dp) => (
+                  <li key={dp.id} className="flex items-center justify-between px-4 py-3 text-sm">
+                    <span className="font-semibold text-ink">{dp.name}</span>
+                    <span className="text-muted">{planPrice(dp.priceMonthly, dp.currency)}/mo · {dp.currency.toUpperCase()}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           {/* Custom Domain */}
@@ -287,6 +208,14 @@ export default function WhiteLabelPage() {
               <span className={`badge ${DOMAIN_STATUS_STYLE[domainStatus]}`}>{DOMAIN_STATUS_LABEL[domainStatus]}</span>
             </div>
             <p className="mt-1 text-sm text-muted">Serve your site on your own domain instead of the shared platform URL.</p>
+
+            {(domainStatus === 'pending' || domainStatus === 'failed') && domain?.customDomain && (
+              <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700">
+                <strong>SSL / HTTPS will not work</strong> until this domain is verified. Visitors will see{' '}
+                <code className="rounded bg-amber-500/15 px-1 font-mono text-xs">ERR_SSL_PROTOCOL_ERROR</code> until you
+                add the DNS TXT record below and click <strong>Verify domain</strong>.
+              </div>
+            )}
 
             {domainMsg && <p className="mt-4 rounded-lg bg-green-500/10 px-3 py-2 text-sm text-green-600">{domainMsg}</p>}
             {domainErr && <p className="mt-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">{domainErr}</p>}

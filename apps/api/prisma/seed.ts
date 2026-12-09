@@ -94,10 +94,10 @@ async function main() {
 
   console.log('› Platform: plans…');
   const starterPlan = await prisma.plan.create({
-    data: { name: 'Starter', slug: 'starter', priceMonthly: 4900, currency: 'usd' },
+    data: { name: 'Starter', slug: 'starter', priceMonthly: 499900, currency: 'inr' },
   });
   const proPlan = await prisma.plan.create({
-    data: { name: 'Pro', slug: 'pro', priceMonthly: 14900, currency: 'usd' },
+    data: { name: 'Pro', slug: 'pro', priceMonthly: 1499900, currency: 'inr' },
   });
 
   // ───────────────────────────────────────────────────────────
@@ -185,6 +185,13 @@ async function main() {
 
   const chapterTitles = ['Getting Started', 'Core Concepts', 'Building Real Projects', 'Going Further'];
   const demoVideoIds = ['dQw4w9WgXcQ', 'ScMzIvxBSi4', 'aircAruvnKk', 'kqtD5dpn9C8'];
+  // Real lengths of the demo videos, so the curriculum matches the player.
+  const demoVideoDurations: Record<string, string> = {
+    dQw4w9WgXcQ: '3:33',
+    ScMzIvxBSi4: '1:34',
+    aircAruvnKk: '18:40',
+    kqtD5dpn9C8: '1:00:05',
+  };
 
   const acmeCourses = [];
   for (const c of acmeCourseSeeds) {
@@ -228,7 +235,7 @@ async function main() {
             filePath: demoVideoIds[n % demoVideoIds.length],
             fileType: 'video',
             lessonType: 'lesson',
-            duration: `${4 + (n % 8)}:0${n % 6}`,
+            duration: demoVideoDurations[demoVideoIds[n % demoVideoIds.length]],
             isPreview: n === 1,
             downloadable: false,
             status: true,
@@ -410,7 +417,7 @@ async function main() {
       filePath: 'dQw4w9WgXcQ',
       fileType: 'video',
       lessonType: 'lesson',
-      duration: '5:00',
+      duration: '3:33',
       isPreview: true,
       downloadable: false,
       status: true,

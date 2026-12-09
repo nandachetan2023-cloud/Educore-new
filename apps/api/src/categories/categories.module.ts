@@ -16,7 +16,7 @@ import { IsBoolean, IsInt, IsOptional, IsString } from 'class-validator';
 import slugify from 'slugify';
 import { ApiTags } from '@nestjs/swagger';
 import { PrismaService } from '../prisma/prisma.service';
-import { Public, Roles } from '../common/decorators';
+import { Public, OptionalAuth, Roles } from '../common/decorators';
 import { Principal } from '../common/enums';
 
 class CategoryDto {
@@ -101,6 +101,7 @@ class CategoriesController {
   constructor(private categories: CategoriesService) {}
 
   @Public()
+  @OptionalAuth()
   @Get()
   list() {
     return this.categories.list();

@@ -70,10 +70,6 @@ export default function ProfilePage() {
               <div className="text-xs font-bold uppercase tracking-widest text-muted">Role</div>
               <div className="mt-1 text-sm text-ink">{user.principal}</div>
             </div>
-            <div>
-              <div className="text-xs font-bold uppercase tracking-widest text-muted">Two-factor auth</div>
-              <div className="mt-1 text-sm text-ink">{user.twoFactorEnabled ? 'Enabled' : 'Disabled'}</div>
-            </div>
           </div>
 
           <div className="mt-6">

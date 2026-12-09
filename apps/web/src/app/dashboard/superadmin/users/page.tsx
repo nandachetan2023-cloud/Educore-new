@@ -43,7 +43,8 @@ export default function SuperAdminUsersPage() {
               className="bg-transparent text-sm outline-none placeholder:text-muted w-full"
             />
           </div>
-          <table className="w-full text-sm text-left">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm text-left">
             <thead className="bg-surface text-[11px] font-bold uppercase tracking-wider text-muted">
               <tr>
                 <th className="px-6 py-3">Name</th>
@@ -72,6 +73,7 @@ export default function SuperAdminUsersPage() {
               )}
             </tbody>
           </table>
+          </div>
         </div>
       </div>
     </SuperAdminShell>

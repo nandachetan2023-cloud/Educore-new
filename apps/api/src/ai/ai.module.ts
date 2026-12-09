@@ -12,7 +12,16 @@ import {
   Post,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiTags } from '@nestjs/swagger';
 import slugify from 'slugify';
 import { PrismaService } from '../prisma/prisma.service';
@@ -23,11 +32,35 @@ class GenerateOutlineDto {
   @IsString() @IsNotEmpty() @MaxLength(200) topic!: string;
 }
 
-interface OutlineModule { title: string; lessons: { title: string }[] }
-interface Outline { modules: OutlineModule[] }
-
 const MAX_SECTIONS = 8;
 const MAX_LESSONS_PER_SECTION = 6;
+
+class OutlineLessonDto {
+  @IsString() @IsNotEmpty() @MaxLength(200) title!: string;
+}
+
+class OutlineModuleDto {
+  @IsString() @IsNotEmpty() @MaxLength(200) title!: string;
+  @IsArray() @ArrayMaxSize(MAX_LESSONS_PER_SECTION)
+  @ValidateNested({ each: true }) @Type(() => OutlineLessonDto)
+  lessons!: OutlineLessonDto[];
+}
+
+/**
+ * Apply takes the exact outline the instructor approved in the preview.
+ * Without `modules` the outline would be generated a second time, and the AI
+ * returns a different outline on every call, so the inserted lessons would
+ * not match what the instructor saw.
+ */
+class ApplyOutlineDto extends GenerateOutlineDto {
+  @IsArray() @ArrayMaxSize(MAX_SECTIONS)
+  @ValidateNested({ each: true }) @Type(() => OutlineModuleDto)
+  modules!: OutlineModuleDto[];
+}
+
+interface OutlineModule { title: string; lessons: { title: string }[] }
+interface Outline { modules: OutlineModule[] }
+type OutlineSource = 'ai' | 'template';
 
 @Injectable()
 class AiService {
@@ -114,27 +147,20 @@ class AiService {
     return parsed;
   }
 
-  private async outlineFor(topic: string): Promise<Outline> {
+  private async outlineFor(topic: string): Promise<{ outline: Outline; source: OutlineSource }> {
     try {
       const outline = await this.openAiOutline(topic);
       this.logger.log(`Generated outline for "${topic}" via OpenAI`);
-      return outline;
+      return { outline, source: 'ai' };
     } catch (e) {
       this.logger.warn(`Falling back to heuristic outline (${(e as Error).message})`);
-      return this.heuristicOutline(topic);
+      return { outline: this.heuristicOutline(topic), source: 'template' };
     }
   }
 
-  async generateOutline(instructorId: number, courseId: number, topic: string) {
-    const course = await this.prisma.course.findUnique({
-      where: { id: courseId },
-      select: { instructorId: true },
-    });
-    if (!course) throw new NotFoundException('Course not found');
-    if (course.instructorId !== instructorId) throw new ForbiddenException('You do not own this course');
-
-    const outline = await this.outlineFor(topic);
-    const modules = outline.modules
+  /** Trims titles, drops empty entries and caps the outline's size. */
+  private cleanOutline(outline: Outline): OutlineModule[] {
+    const modules = (Array.isArray(outline.modules) ? outline.modules : [])
       .filter((m) => m?.title?.trim())
       .slice(0, MAX_SECTIONS)
       .map((m) => ({
@@ -146,6 +172,22 @@ class AiService {
       }))
       .filter((m) => m.lessons.length > 0);
     if (modules.length === 0) throw new BadRequestException('Could not build an outline for that topic — try rephrasing it.');
+    return modules;
+  }
+
+  private async assertOwner(instructorId: number, courseId: number) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      select: { instructorId: true },
+    });
+    if (!course) throw new NotFoundException('Course not found');
+    if (course.instructorId !== instructorId) throw new ForbiddenException('You do not own this course');
+  }
+
+  /** Inserts the outline the instructor approved in the preview — nothing else. */
+  async applyOutline(instructorId: number, courseId: number, approved: OutlineModule[]) {
+    await this.assertOwner(instructorId, courseId);
+    const modules = this.cleanOutline({ modules: approved });
 
     const existing = await this.prisma.courseChapter.count({ where: { courseId } });
     let sectionCount = 0;
@@ -160,6 +202,9 @@ class AiService {
         sectionCount += 1;
         for (let j = 0; j < mod.lessons.length; j++) {
           const title = mod.lessons[j].title;
+          // Quiz-titled lessons become empty quizzes; the rest are empty video
+          // lessons. Either way the instructor adds the real content.
+          const isQuiz = /\bquiz\b/i.test(title);
           await tx.courseChapterLession.create({
             data: {
               courseId,
@@ -168,9 +213,9 @@ class AiService {
               title,
               slug: `${slugify(title, { lower: true, strict: true }) || 'lesson'}-${Date.now().toString(36)}${j}`,
               order: j + 1,
-              filePath: '',
-              storage: 'youtube',
-              fileType: 'video',
+              filePath: isQuiz ? '[]' : '',
+              storage: isQuiz ? 'external_link' : 'youtube',
+              fileType: isQuiz ? 'quiz' : 'video',
               lessonType: 'lesson',
               duration: '0:00',
             },
@@ -183,28 +228,11 @@ class AiService {
     return { ok: true, sections: sectionCount, lessons: lessonCount };
   }
 
+  /** Builds an outline for the instructor to review. Writes nothing. */
   async previewOutline(instructorId: number, courseId: number, topic: string) {
-    const course = await this.prisma.course.findUnique({
-      where: { id: courseId },
-      select: { instructorId: true },
-    });
-    if (!course) throw new NotFoundException('Course not found');
-    if (course.instructorId !== instructorId) throw new ForbiddenException('You do not own this course');
-
-    const outline = await this.outlineFor(topic);
-    const modules = outline.modules
-      .filter((m) => m?.title?.trim())
-      .slice(0, MAX_SECTIONS)
-      .map((m) => ({
-        title: m.title.trim(),
-        lessons: (Array.isArray(m.lessons) ? m.lessons : [])
-          .filter((l) => l?.title?.trim())
-          .slice(0, MAX_LESSONS_PER_SECTION)
-          .map((l) => ({ title: l.title.trim() })),
-      }))
-      .filter((m) => m.lessons.length > 0);
-    if (modules.length === 0) throw new BadRequestException('Could not build an outline for that topic — try rephrasing it.');
-    return { modules };
+    await this.assertOwner(instructorId, courseId);
+    const { outline, source } = await this.outlineFor(topic);
+    return { modules: this.cleanOutline(outline), source };
   }
 }
 
@@ -228,9 +256,9 @@ class AiController {
   generate(
     @CurrentUser('sub') instructorId: number,
     @Param('id', ParseIntPipe) id: number,
-    @Body() dto: GenerateOutlineDto,
+    @Body() dto: ApplyOutlineDto,
   ) {
-    return this.ai.generateOutline(instructorId, id, dto.topic);
+    return this.ai.applyOutline(instructorId, id, dto.modules);
   }
 }
 

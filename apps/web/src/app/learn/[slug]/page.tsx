@@ -9,13 +9,15 @@ import {
 } from 'lucide-react';
 import { api, downloadFile, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
+import { embedSrc, hostedKind, parseQuiz, vimeoEmbedUrl, vimeoId, youtubeId } from '@/lib/media';
+import QuizPlayer from '@/components/quiz-player';
 
 interface PLesson { id: number; title: string; duration: string; fileType: string; completed: boolean; isPreview: boolean }
 interface PChapter { id: number; title: string; lessons: PLesson[] }
 interface Player { id: number; title: string; slug: string; chapters: PChapter[]; progress: number; certificate?: boolean }
 interface LessonContent {
   id: number; title: string; description?: string; filePath: string; storage: string; fileType: string;
-  downloadable: boolean; resumeAt: number; completed: boolean;
+  lessonType?: string; downloadable: boolean; resumeAt: number; completed: boolean;
 }
 
 /** How often (ms) to checkpoint video position to the server while playing. */
@@ -23,10 +25,6 @@ const PROGRESS_SAVE_INTERVAL_MS = 5000;
 /** Auto-mark a lesson complete once watched past this fraction of its length. */
 const AUTO_COMPLETE_THRESHOLD = 0.9;
 
-function youtubeId(filePath: string): string | null {
-  const m = filePath.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([^&?/]+)/);
-  return m ? m[1] : null;
-}
 /** Convert a "m:ss" duration string to seconds. */
 function durationToSeconds(d: string | undefined): number {
   if (!d) return 0;
@@ -35,6 +33,14 @@ function durationToSeconds(d: string | undefined): number {
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   return parts[0] * 3600 + parts[1] * 60 + parts[2];
 }
+/** Format seconds as "m:ss" or "h:mm:ss" (same format the API stores). */
+function formatClock(total: number): string {
+  const s = Math.max(0, Math.floor(total));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
 /** Format seconds as "Xm" or "Xh Ym". */
 function formatMinutes(seconds: number): string {
   const m = Math.round(seconds / 60);
@@ -42,8 +48,9 @@ function formatMinutes(seconds: number): string {
   return `${m}m`;
 }
 function embedUrl(storage: string, filePath: string): string {
-  if (storage === 'youtube' || /youtube\.com|youtu\.be/.test(filePath)) {
-    const id = youtubeId(filePath) ?? filePath.split(/v=|\/|be\//).pop();
+  const kind = hostedKind(storage, filePath);
+  if (kind === 'youtube') {
+    const id = youtubeId(filePath);
     // Clean frame: no related videos, no on-screen info, no inline suggestions,
     // modest branding. Privacy-enhanced nocookie domain. Non-interactive so
     // external branding / title / channel links cannot be clicked.
@@ -57,17 +64,18 @@ function embedUrl(storage: string, filePath: string): string {
       fs: '0',
       cc_load_policy: '0',
       color: 'white',
+      // Lets the page read the video's real length (see onPlayerMessage).
+      enablejsapi: '1',
     });
+    if (typeof window !== 'undefined') params.set('origin', window.location.origin);
     return `https://www.youtube-nocookie.com/embed/${id}?${params.toString()}`;
   }
-  if (storage === 'vimeo') {
-    const id = filePath.split('/').pop();
-    return `https://player.vimeo.com/video/${id}?title=0&byline=0&portrait=0&transparent=0&dnt=1`;
-  }
+  if (kind === 'vimeo') return vimeoEmbedUrl(vimeoId(filePath)!);
   return filePath;
 }
 
-const YT_SANDBOX = 'allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox allow-modals allow-forms';
+// No allow-popups: external YouTube/Vimeo links must not open new tabs from the player.
+const YT_SANDBOX = 'allow-scripts allow-same-origin allow-presentation allow-forms';
 
 type Tab = 'curriculum' | 'notes' | 'ask';
 
@@ -87,6 +95,8 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
   const [askQuery, setAskQuery] = useState('');
   const lastSaveRef = useRef(0);
   const autoCompletedRef = useRef(false);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const durationReportedRef = useRef<number | null>(null);
 
   const loadPlayer = useCallback(async () => {
     try {
@@ -208,18 +218,76 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
     if (!autoCompletedRef.current) markComplete();
   };
 
+  // The curriculum duration is typed by hand, so it can disagree with the
+  // media. Once the player knows the real length, show it and save it.
+  const reportDuration = useCallback((lessonId: number, raw: number) => {
+    if (!Number.isFinite(raw) || raw < 1 || durationReportedRef.current === lessonId) return;
+    durationReportedRef.current = lessonId;
+    const real = formatClock(raw);
+    setPlayer((p) => p && ({
+      ...p,
+      chapters: p.chapters.map((c) => ({
+        ...c,
+        lessons: c.lessons.map((l) => (l.id === lessonId ? { ...l, duration: real } : l)),
+      })),
+    }));
+    if (previewOnlyRef.current) return;
+    api(`/learn/lesson/${lessonId}/duration`, {
+      method: 'POST',
+      body: JSON.stringify({ seconds: Math.floor(raw) }),
+    }).catch(() => {});
+  }, []);
+
+  // YouTube and Vimeo report the length through postMessage.
+  useEffect(() => {
+    if (!active) return;
+    const lessonId = active.id;
+    const onPlayerMessage = (e: MessageEvent) => {
+      if (e.source !== iframeRef.current?.contentWindow) return;
+      let data: any = e.data;
+      if (typeof data === 'string') { try { data = JSON.parse(data); } catch { return; } }
+      if (!data || typeof data !== 'object') return;
+      const seconds = data.info?.duration ?? (data.method === 'getDuration' ? data.value : undefined);
+      if (typeof seconds === 'number' && seconds > 0) reportDuration(lessonId, seconds);
+    };
+    window.addEventListener('message', onPlayerMessage);
+    return () => window.removeEventListener('message', onPlayerMessage);
+  }, [active, reportDuration]);
+
+  const askPlayerForDuration = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win || !active) return;
+    if (hostedKind(active.storage, active.filePath) === 'vimeo') {
+      win.postMessage(JSON.stringify({ method: 'getDuration' }), 'https://player.vimeo.com');
+    } else {
+      // YouTube starts sending state (including duration) after this handshake.
+      win.postMessage(JSON.stringify({ event: 'listening', id: active.id, channel: 'widget' }), '*');
+    }
+  };
+
   if (authLoading || loading) return <div className="container-page py-20 text-center text-muted">Loading…</div>;
   if (!player) return <div className="container-page py-20 text-center text-muted">Course unavailable.</div>;
 
   const allLessons = player.chapters.flatMap((c) => c.lessons);
   const doneCount = allLessons.filter((l) => l.completed || (active && l.id === active.id && autoCompletedRef.current)).length;
   const activeChapterIdx = player.chapters.findIndex((c) => c.lessons.some((l) => l.id === active?.id));
+  // YouTube/Vimeo players only for media lessons: an article that merely
+  // mentions a YouTube link must still render as an article.
+  const hosted =
+    active && (active.fileType === 'video' || active.fileType === 'audio')
+      ? hostedKind(active.storage, active.filePath)
+      : null;
+  const isLive = active?.lessonType === 'live';
   // Audio files play inline; hosted embeds still take the iframe branch below.
-  const isAudio =
+  const isAudio = !!active && active.fileType === 'audio' && !!active.filePath && !hosted;
+  // Lessons whose content is read rather than watched get a scrollable white panel.
+  const isTextPanel =
     !!active &&
-    active.fileType === 'audio' &&
-    !!active.filePath &&
-    !(active.storage === 'youtube' || active.storage === 'vimeo' || /youtube\.com|youtu\.be/.test(active.filePath));
+    (active.fileType === 'quiz' ||
+      active.fileType === 'assignment' ||
+      (isLive && !hosted) ||
+      (active.fileType === 'doc' && !!active.filePath && !/^https?:\/\//.test(active.filePath)));
+  const hasContent = !!active && (!!active.filePath.trim() || active.fileType === 'assignment');
   const takeaways = active?.description ? active.description.split('. ').map((s) => s.trim()).filter(Boolean).slice(0, 3) : [];
   const askResults = askQuery.trim()
     ? allLessons.filter((l) => l.title.toLowerCase().includes(askQuery.trim().toLowerCase())).slice(0, 6)
@@ -267,19 +335,66 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
               className={
                 isAudio
                   ? 'relative overflow-hidden rounded-2xl bg-black shadow-lift px-5 py-6 sm:px-8'
-                  : 'relative aspect-video overflow-hidden rounded-2xl bg-black shadow-lift'
+                  : isTextPanel
+                    ? 'relative min-h-[320px] max-h-[640px] overflow-y-auto rounded-2xl border border-line bg-white shadow-lift'
+                    : 'relative aspect-video overflow-hidden rounded-2xl bg-black shadow-lift'
               }
             >
               {active ? (
-                active.storage === 'youtube' || active.storage === 'vimeo' || /youtube\.com|youtu\.be/.test(active.filePath) ? (
+                !hasContent ? (
+                  <div className={`grid h-full min-h-[320px] place-items-center px-6 text-center text-sm ${isTextPanel ? 'text-muted' : 'text-white/70'}`}>
+                    The instructor hasn&apos;t added content to this lesson yet.
+                  </div>
+                ) : hosted ? (
                   <iframe
+                    key={active.id}
+                    ref={iframeRef}
+                    onLoad={() => { askPlayerForDuration(); setTimeout(askPlayerForDuration, 1500); }}
                     src={embedUrl(active.storage, active.filePath)}
                     className="h-full w-full border-0"
                     allowFullScreen
                     title={active.title}
-                    sandbox={active.storage === 'vimeo' ? 'allow-scripts allow-same-origin allow-presentation allow-popups-to-escape-sandbox allow-modals allow-forms' : YT_SANDBOX}
+                    sandbox={hosted === 'vimeo' ? 'allow-scripts allow-same-origin allow-presentation allow-forms' : YT_SANDBOX}
                     allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
                   />
+                ) : isLive ? (
+                  <div className="p-6 sm:p-8">
+                    <p className="text-xs font-bold uppercase tracking-wide text-brand">Live class</p>
+                    <h3 className="mt-1 text-lg font-bold text-ink">{active.title}</h3>
+                    {active.description && <p className="mt-2 text-sm text-muted">{active.description}</p>}
+                    {/^https?:\/\//.test(active.filePath) && (
+                      <a href={active.filePath} target="_blank" rel="noreferrer" className="btn-primary mt-5 inline-flex rounded-full">Join live class</a>
+                    )}
+                  </div>
+                ) : active.fileType === 'quiz' ? (
+                  <QuizPlayer
+                    key={active.id}
+                    questions={parseQuiz(active.filePath)}
+                    onPassed={() => { if (!autoCompletedRef.current) markComplete(); }}
+                  />
+                ) : active.fileType === 'assignment' ? (
+                  <div className="p-6 sm:p-8">
+                    <p className="text-xs font-bold uppercase tracking-wide text-brand">Assignment</p>
+                    <h3 className="mt-1 text-lg font-bold text-ink">{active.title}</h3>
+                    <p className="mt-3 whitespace-pre-wrap text-[14px] leading-relaxed text-ink">{active.description || 'No brief has been added yet.'}</p>
+                    {/^https?:\/\//.test(active.filePath) && (
+                      <a href={active.filePath} target="_blank" rel="noreferrer" className="btn-primary mt-5 inline-flex rounded-full">Open assignment link</a>
+                    )}
+                  </div>
+                ) : active.fileType === 'embed' ? (
+                  embedSrc(active.filePath) ? (
+                    <iframe
+                      key={active.id}
+                      src={embedSrc(active.filePath)!}
+                      className="h-full w-full border-0 bg-white"
+                      allowFullScreen
+                      title={active.title}
+                      sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
+                      allow="accelerometer; encrypted-media; picture-in-picture"
+                    />
+                  ) : (
+                    <div className="grid h-full place-items-center px-6 text-center text-sm text-white/70">This embed link isn&apos;t valid.</div>
+                  )
                 ) : active.fileType === 'video' ? (
                   <video
                     key={active.id}
@@ -287,6 +402,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                     controls
                     className="h-full w-full"
                     onLoadedMetadata={(e) => {
+                      reportDuration(active.id, e.currentTarget.duration);
                       if (active.resumeAt > 0) e.currentTarget.currentTime = active.resumeAt;
                     }}
                     onTimeUpdate={onVideoTimeUpdate}
@@ -305,6 +421,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                         controls
                         className="w-full"
                         onLoadedMetadata={(e) => {
+                          reportDuration(active.id, e.currentTarget.duration);
                           if (active.resumeAt > 0) e.currentTarget.currentTime = active.resumeAt;
                         }}
                         onTimeUpdate={onVideoTimeUpdate}
@@ -313,7 +430,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                     </div>
                   </div>
                 ) : active.fileType === 'doc' && active.filePath && !/^https?:\/\//.test(active.filePath) ? (
-                  <div className="h-full w-full overflow-y-auto bg-white p-6 sm:p-8">
+                  <div className="p-6 sm:p-8">
                     <pre className="whitespace-pre-wrap break-words font-sans text-[14px] leading-relaxed text-ink">{active.filePath}</pre>
                   </div>
                 ) : (
@@ -477,7 +594,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                                       <Check className="h-3 w-3" />
                                     </span>
                                     <span className="min-w-0 flex-1">
-                                      <span className={`block ${isActive ? '' : 'text-ink/80'}`}>{l.title}</span>
+                                      <span className={`block break-words ${isActive ? '' : 'text-ink/80'}`}>{l.title}</span>
                                       <span className="mt-0.5 flex items-center gap-2 text-[11px] text-muted">
                                         <span className="rounded border border-line px-1.5 py-px font-semibold">
                                           {l.fileType === 'audio' ? 'AUDIO' : l.fileType === 'video' ? 'VIDEO' : (l.fileType || 'DOC').toUpperCase()}
@@ -550,7 +667,7 @@ export default function PlayerPage({ params }: { params: { slug: string } }) {
                         onClick={() => { openLesson(l.id); setTab('curriculum'); }}
                         className="flex w-full items-center justify-between gap-2 rounded-xl bg-surface px-4 py-2.5 text-left text-sm transition hover:bg-brand-soft"
                       >
-                        <span className="font-medium text-ink">{l.title}</span>
+                        <span className="block min-w-0 break-words font-medium text-ink">{l.title}</span>
                         <span className="shrink-0 text-xs text-muted">{l.duration}</span>
                       </button>
                     ))

@@ -10,7 +10,7 @@ import {
   ParseIntPipe,
   Post,
 } from '@nestjs/common';
-import { IsInt, Min } from 'class-validator';
+import { IsInt, Max, Min } from 'class-validator';
 import { ApiTags } from '@nestjs/swagger';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser } from '../common/decorators';
@@ -18,6 +18,19 @@ import { Principal } from '../common/enums';
 
 class ProgressDto {
   @IsInt() @Min(0) seconds!: number;
+}
+
+class DurationDto {
+  @IsInt() @Min(1) @Max(86400) seconds!: number;
+}
+
+/** Seconds as "m:ss", or "h:mm:ss" from one hour up. */
+export function formatDuration(total: number): string {
+  const s = Math.max(0, Math.floor(total));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
 @Injectable()
@@ -28,8 +41,14 @@ export class LearnService {
     const enrollment = await this.prisma.enrollment.findFirst({
       where: { userId, courseId, haveAccess: true },
     });
-    if (!enrollment) throw new ForbiddenException('You are not enrolled in this course');
-    return enrollment;
+    if (enrollment) return enrollment;
+    // The course's own instructor can open the player to preview their course.
+    const owned = await this.prisma.course.findFirst({
+      where: { id: courseId, instructorId: userId },
+      select: { id: true },
+    });
+    if (owned) return null;
+    throw new ForbiddenException('You are not enrolled in this course');
   }
 
   /**
@@ -202,6 +221,27 @@ export class LearnService {
     return { ...lesson, resumeAt: history?.lastPositionSeconds ?? 0, completed: history?.isCompleted ?? false };
   }
 
+  /**
+   * The player reports the media's real length once it loads, replacing the
+   * hand-typed duration shown in the curriculum. Only enrolled learners and
+   * the course's instructor can report it, and only for video/audio lessons.
+   */
+  async saveDuration(userId: number, lessonId: number, seconds: number) {
+    const lesson = await this.prisma.courseChapterLession.findUnique({
+      where: { id: lessonId },
+      select: { id: true, courseId: true, instructorId: true, fileType: true, duration: true },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+    if (lesson.instructorId !== userId) await this.requireEnrollment(userId, lesson.courseId);
+    if (lesson.fileType !== 'video' && lesson.fileType !== 'audio') {
+      return { duration: lesson.duration, updated: false };
+    }
+    const duration = formatDuration(seconds);
+    if (duration === lesson.duration) return { duration, updated: false };
+    await this.prisma.courseChapterLession.update({ where: { id: lessonId }, data: { duration } });
+    return { duration, updated: true };
+  }
+
   /** Periodic resume-position checkpoint from the video player (throttled client-side). */
   async saveProgress(userId: number, lessonId: number, seconds: number) {
     const lesson = await this.prisma.courseChapterLession.findUnique({
@@ -297,6 +337,15 @@ export class LearnController {
     @Body() dto: ProgressDto,
   ) {
     return this.learn.saveProgress(userId, id, dto.seconds);
+  }
+
+  @Post('lesson/:id/duration')
+  duration(
+    @CurrentUser('sub') userId: number,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: DurationDto,
+  ) {
+    return this.learn.saveDuration(userId, id, dto.seconds);
   }
 
   @Post('lesson/:id/complete')

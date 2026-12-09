@@ -6,13 +6,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
 import { api, tokenStore, ApiError } from '@/lib/api';
 import { useAuth, useBranding } from '@/lib/providers';
-import { AuthShell, SecureBadges, SocialButtons } from '@/components/auth-panel';
+import { AuthShell, SecureBadges } from '@/components/auth-panel';
 
 export default function RegisterPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const branding = useBranding();
-  const { refresh } = useAuth();
+  const { user, refresh } = useAuth();
   const [form, setForm] = useState({ name: '', email: '', phone: '', password: '', role: 'student' as 'student' | 'instructor' });
   useEffect(() => {
     const r = searchParams.get('role');
@@ -54,6 +54,54 @@ export default function RegisterPage() {
 
   const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
+  const upgrade = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await api<{ accessToken: string; refreshToken: string }>('/auth/become-instructor', { method: 'POST' });
+      tokenStore.set(res.accessToken, res.refreshToken);
+      await refresh();
+      router.push('/dashboard/instructor');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not upgrade your account');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Signed in already: an existing student upgrades instead of signing up again
+  // (a new sign-up with the same email would fail as "already registered").
+  if (user && form.role === 'instructor') {
+    const isStudent = user.principal === 'student';
+    return (
+      <AuthShell>
+        <div className="space-y-1">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
+            {isStudent ? 'Become an instructor' : 'You are already signed in'}
+          </h1>
+          <p className="text-[15px] leading-relaxed text-muted">
+            {isStudent
+              ? `Signed in as ${user.email}. Upgrade this account to start teaching. Your courses and progress stay as they are; an admin reviews new instructors.`
+              : `Signed in as ${user.email}.`}
+          </p>
+        </div>
+        {error && <p role="alert" className="mt-6 rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{error}</p>}
+        {isStudent ? (
+          <button onClick={upgrade} disabled={busy} className="btn-primary mt-6 w-full rounded-xl py-3.5 text-[15px] disabled:opacity-60">
+            {busy ? 'Upgrading…' : (<>Upgrade to instructor <ArrowRight className="h-4 w-4" /></>)}
+          </button>
+        ) : (
+          <Link
+            href={user.principal === 'instructor' ? '/dashboard/instructor' : '/dashboard'}
+            className="btn-primary mt-6 w-full justify-center rounded-xl py-3.5 text-[15px]"
+          >
+            Go to your dashboard <ArrowRight className="h-4 w-4" />
+          </Link>
+        )}
+      </AuthShell>
+    );
+  }
+
   return (
     <AuthShell>
       <div className="space-y-1">
@@ -61,11 +109,7 @@ export default function RegisterPage() {
         <p className="text-[15px] leading-relaxed text-muted">Start learning on {branding?.name ?? 'EduCore'} today.</p>
       </div>
 
-      <div className="mt-8">
-        <SocialButtons role={form.role} />
-      </div>
-
-      <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl bg-surface p-1" role="tablist" aria-label="Account type">
+      <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl bg-line p-1" role="tablist" aria-label="Account type">
         {(['student', 'instructor'] as const).map((r) => (
           <button
             key={r}
@@ -74,7 +118,7 @@ export default function RegisterPage() {
             aria-selected={form.role === r}
             onClick={() => set('role', r)}
             className={`rounded-lg py-2.5 text-sm font-semibold capitalize transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
-              form.role === r ? 'bg-card text-ink shadow-sm' : 'text-muted hover:text-ink'
+              form.role === r ? 'bg-card text-ink shadow-sm' : 'text-ink/60 hover:text-ink'
             }`}
           >
             {r === 'student' ? 'Learn' : 'Teach'}

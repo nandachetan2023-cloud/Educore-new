@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   ForbiddenException,
   Get,
@@ -21,6 +22,19 @@ import { StripeBillingService } from './stripe-billing.service';
 import { TenantStatusCache } from '../common/tenant-status-cache.service';
 import { CurrentUser, Public, Roles } from '../common/decorators';
 import { Principal } from '../common/enums';
+import { RazorpayService } from '../payments/razorpay.service';
+import { PaymentsModule } from '../payments/payments.module';
+import { IsString } from 'class-validator';
+import { signTestPayment, verifyTestPayment } from './test-payment';
+
+class TestConfirmDto {
+  @IsString() token!: string;
+}
+
+function maskSecret(secret: string): string {
+  if (!secret) return '';
+  return `${secret.slice(0, 3)}••••${secret.slice(-3)}`;
+}
 
 /** Maps a Stripe subscription status to our own enum + the tenant-level status it implies. */
 function mapStripeStatus(stripeStatus: Stripe.Subscription.Status): { sub: SubscriptionStatus; tenant: TenantStatus } {
@@ -50,7 +64,17 @@ export class BillingService {
     private stripeBilling: StripeBillingService,
     private tenantStatusCache: TenantStatusCache,
     private config: ConfigService,
+    private razorpay: RazorpayService,
   ) {}
+
+  /** Simulated test-payment app (dev/test only, ENABLE_MOCK_PAYMENTS=true). */
+  private get mockEnabled() {
+    return this.config.get<boolean>('mockPaymentsEnabled') === true;
+  }
+
+  private testPaymentSecret() {
+    return this.config.get<string>('jwt.accessSecret') ?? 'dev-access-secret';
+  }
 
   private async getOwnTenant(tenantId: number | null | undefined) {
     if (tenantId == null) {
@@ -69,21 +93,101 @@ export class BillingService {
     return this.getOwnTenant(tenantId);
   }
 
+  /** All payment methods for the tenant setup wizard. Subscription payment
+   * (tenant → platform) currently runs over Stripe; Razorpay/PayPal are the
+   * storefront checkout gateways configured by the operator in one place
+   * (Settings → Payment). Secrets are masked — status only. */
+  async paymentMethods(tenantId: number | null | undefined) {
+    const tenant = await this.getOwnTenant(tenantId);
+    const plan = tenant.subscription?.plan ?? null;
+    const stripeKey = this.config.get<string>('stripe.secretKey') ?? '';
+    const stripeMode = stripeKey.includes('live') ? 'live' : stripeKey.includes('test') ? 'test' : '';
+    const paypalClient = this.config.get<string>('paypal.clientId') ?? '';
+    const razorpayCfg = await this.razorpay.getConfig();
+    return {
+      testMode: this.mockEnabled,
+      tenantStatus: tenant.status,
+      subscriptionStatus: tenant.subscription?.status ?? null,
+      plan: plan
+        ? { id: plan.id, name: plan.name, priceMonthly: plan.priceMonthly, currency: plan.currency, stripeReady: !!plan.stripePriceId, testMode: this.mockEnabled, onlineBillingReady: !!plan.stripePriceId || this.mockEnabled }
+        : null,
+      methods: [
+        {
+          id: 'stripe',
+          name: 'Stripe',
+          configured: !!stripeKey,
+          availableForSubscription: !!plan?.stripePriceId || this.mockEnabled,
+          detail: stripeKey ? `${stripeMode ? `${stripeMode} · ` : ''}${maskSecret(stripeKey)}` : this.mockEnabled ? 'Test mode (mock) — no real charge' : 'Not configured',
+        },
+        {
+          id: 'razorpay',
+          name: 'Razorpay / UPI',
+          configured: razorpayCfg.enabled,
+          availableForSubscription: false,
+          detail: razorpayCfg.enabled ? razorpayCfg.keyId : 'Not configured',
+        },
+        {
+          id: 'paypal',
+          name: 'PayPal',
+          configured: !!paypalClient,
+          availableForSubscription: false,
+          detail: paypalClient ? maskSecret(paypalClient) : 'Not configured',
+        },
+      ],
+    };
+  }
+
   async createCheckoutSession(tenantId: number | null | undefined) {
     const tenant = await this.getOwnTenant(tenantId);
     const plan = tenant.subscription?.plan;
+    const webUrl = this.config.get<string>('webUrl');
     if (!plan?.stripePriceId) {
+      // No Stripe price configured: in test mode, fall back to the simulated
+      // test-payment app so the activation flow can be exercised end-to-end.
+      if (this.mockEnabled && plan) {
+        const token = signTestPayment(this.testPaymentSecret(), {
+          tenantId: tenant.id,
+          planId: plan.id,
+          planName: plan.name,
+          amountMinor: plan.priceMonthly,
+          currency: plan.currency,
+          returnTo: '/dashboard/admin?payment=success',
+        });
+        return { url: `${webUrl}/payment/test-checkout?token=${token}`, testMode: true };
+      }
       throw new BadRequestException('This plan is not set up for online billing yet — contact the platform operator.');
     }
-    const webUrl = this.config.get<string>('webUrl');
     const session = await this.stripeBilling.createCheckoutSession({
       tenantId: tenant.id,
       priceId: plan.stripePriceId,
       customerEmail: tenant.owner.email,
-      successUrl: `${webUrl}/dashboard/admin/billing?success=1`,
+      successUrl: `${webUrl}/dashboard/admin?payment=success`,
       cancelUrl: `${webUrl}/dashboard/admin/billing?canceled=1`,
     });
     return { url: session.url };
+  }
+
+  /** Simulated Stripe success for the test-payment app: activates the tenant
+   * exactly like the real checkout webhook would. Test mode only. */
+  async confirmTestPayment(token: string) {
+    if (!this.mockEnabled) throw new ForbiddenException('Mock payments are disabled');
+    const payload = verifyTestPayment(this.testPaymentSecret(), token);
+    if (!payload) throw new BadRequestException('Invalid or expired test payment token');
+    const subscription = await this.raw.subscription.findUnique({ where: { tenantId: payload.tenantId } });
+    if (!subscription) throw new BadRequestException('No subscription found for this tenant');
+    await this.raw.subscription.update({
+      where: { tenantId: payload.tenantId },
+      data: {
+        stripeCustomerId: subscription.stripeCustomerId ?? `cus_test_${payload.tenantId}`,
+        stripeSubscriptionId: subscription.stripeSubscriptionId ?? `sub_test_${payload.tenantId}`,
+        status: 'active',
+        currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        cancelAtPeriodEnd: false,
+      },
+    });
+    await this.raw.tenant.update({ where: { id: payload.tenantId }, data: { status: 'active', manuallySuspended: false } });
+    this.tenantStatusCache.invalidate(payload.tenantId);
+    return { ok: true, tenantId: payload.tenantId, returnTo: payload.returnTo };
   }
 
   async createPortalSession(tenantId: number | null | undefined) {
@@ -172,9 +276,22 @@ export class BillingController {
   }
 
   @Roles(Principal.ADMIN)
+  @Get('payment-methods')
+  paymentMethods(@CurrentUser('tenantId') tenantId: number) {
+    return this.billing.paymentMethods(tenantId);
+  }
+
+  @Roles(Principal.ADMIN)
   @Post('checkout')
   checkout(@CurrentUser('tenantId') tenantId: number) {
     return this.billing.createCheckoutSession(tenantId);
+  }
+
+  /** Test-payment app confirmation (signed token is the credential). */
+  @Public()
+  @Post('test-confirm')
+  testConfirm(@Body() dto: TestConfirmDto) {
+    return this.billing.confirmTestPayment(dto.token);
   }
 
   @Roles(Principal.ADMIN)
@@ -221,6 +338,7 @@ export class BillingController {
 }
 
 @Module({
+  imports: [PaymentsModule],
   providers: [BillingService, StripeBillingService],
   controllers: [BillingController],
 })

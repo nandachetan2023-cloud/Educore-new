@@ -9,6 +9,14 @@ export const IS_PUBLIC_KEY = 'isPublic';
 /** Marks a route as accessible without authentication. */
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 
+export const OPTIONAL_AUTH_KEY = 'optionalAuth';
+/**
+ * On a @Public() route, still read a valid bearer token if one is sent, so the
+ * request is scoped to the signed-in user's workspace. Invalid or missing
+ * tokens fall back to anonymous access instead of failing.
+ */
+export const OptionalAuth = () => SetMetadata(OPTIONAL_AUTH_KEY, true);
+
 export const ROLES_KEY = 'roles';
 /** Restricts a route to one or more principals (admin/instructor/student). */
 export const Roles = (...roles: Principal[]) => SetMetadata(ROLES_KEY, roles);

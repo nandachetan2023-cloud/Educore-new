@@ -43,7 +43,7 @@ function CatalogInner() {
   const [view, setView] = useState<'grid' | 'list'>('grid');
 
   useEffect(() => {
-    api<Category[]>('/categories', { auth: false }).then(setCategories).catch(() => {});
+    api<Category[]>('/categories').then(setCategories).catch(() => {});
     api<Level[]>('/levels', { auth: false }).then(setLevels).catch(() => []);
   }, []);
 
@@ -63,7 +63,7 @@ function CatalogInner() {
     if (sort) qs.set('sort', sort);
     qs.set('page', '1');
     qs.set('perPage', String(PER_PAGE));
-    api<Paginated<Course>>(`/courses?${qs.toString()}`, { auth: false })
+    api<Paginated<Course>>(`/courses?${qs.toString()}`)
       .then((r) => { setItems(r.data); setTotal(r.meta.total); setLastPage(r.meta.lastPage); })
       .catch(() => { setItems([]); setTotal(0); setLastPage(1); })
       .finally(() => setLoading(false));
@@ -81,7 +81,7 @@ function CatalogInner() {
     if (sort) qs.set('sort', sort);
     qs.set('page', String(next));
     qs.set('perPage', String(PER_PAGE));
-    api<Paginated<Course>>(`/courses?${qs.toString()}`, { auth: false })
+    api<Paginated<Course>>(`/courses?${qs.toString()}`)
       .then((r) => { setItems((prev) => [...prev, ...r.data]); setPage(next); })
       .finally(() => setLoadingMore(false));
   };

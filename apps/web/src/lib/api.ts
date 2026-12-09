@@ -8,10 +8,13 @@ export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 /**
  * Base for server-side (SSR) fetches, which can't use relative URLs.
- * Falls back to the API's local origin — matches the deployment where both
- * apps run on the same host.
+ * Prefers the server-only API_URL env var (not baked into the browser bundle)
+ * so it can point at an internal hostname in Docker/k8s without being exposed
+ * to clients. Falls back to NEXT_PUBLIC_API_URL then localhost.
  */
-export const API_INTERNAL_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
+export const API_INTERNAL_BASE = process.env.API_URL
+  ? `${process.env.API_URL}/api`
+  : (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api');
 
 const BASE = API_BASE;
 
@@ -36,22 +39,6 @@ function tenantHeaders(): Record<string, string> {
   if (typeof window === 'undefined') return {};
   const devTenant = readCookie(DEV_TENANT_COOKIE);
   return devTenant ? { 'X-Tenant-Id': devTenant } : { 'X-Tenant-Domain': window.location.hostname };
-}
-
-/**
- * Builds the backend URL that starts an OAuth sign-in (full-page redirect).
- * Carries the same tenant context as API calls (dev cookie id or page
- * hostname for custom domains) plus the requested role, so the callback
- * can create the account in the right workspace.
- */
-export function oauthStartUrl(provider: 'google' | 'github', role: 'student' | 'instructor' = 'student'): string {
-  const params = new URLSearchParams({ role });
-  if (typeof document !== 'undefined') {
-    const devTenant = readCookie(DEV_TENANT_COOKIE);
-    if (devTenant) params.set('tenant', devTenant);
-    else if (window.location.hostname) params.set('domain', window.location.hostname);
-  }
-  return `${BASE}/auth/oauth/${provider}?${params.toString()}`;
 }
 
 function activeStorage(): Storage | null {
@@ -149,7 +136,9 @@ async function sendWithRetry(path: string, init: RequestInit): Promise<Response>
   if (
     res.status === 401 &&
     typeof window !== 'undefined' &&
-    localStorage.getItem(REFRESH_KEY) &&
+    // Refresh tokens can live in sessionStorage (short session) or
+    // localStorage (remember me) — honour whichever holds the session.
+    tokenStore.refresh &&
     !notRetryable(path) &&
     (await tryRefresh())
   ) {

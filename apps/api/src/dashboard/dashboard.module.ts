@@ -200,6 +200,7 @@ export class DashboardService {
       revenuePrev,
       enrollments,
       topCourses,
+      orderRows,
     ] = await Promise.all([
       this.prisma.user.count({ where: { role: 'student' } }),
       this.prisma.user.count({ where: { role: 'instructor' } }),
@@ -223,10 +224,13 @@ export class DashboardService {
         orderBy: { enrollments: { _count: 'desc' } },
         take: 5,
       }),
+      this.prisma.order.findMany({
+        where: { status: 'approved', createdAt: { gte: since } },
+        select: { createdAt: true, paidAmount: true },
+      }),
     ]);
 
-    const analytics = this.analyticsWithFallback(days, enrollments as any, orders as any, topCourses as any);
-    const courseIds = [...new Set(topCourses.map((c: any) => c.id).filter((id: number) => id != null))];
+    const analytics = this.analyticsWithFallback(days, enrollments as any, orderRows as any, topCourses as any);
     // (analytics uses demo or real; chart components receive both shapes)
 
     return {

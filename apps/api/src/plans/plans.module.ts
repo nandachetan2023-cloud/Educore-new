@@ -1,6 +1,9 @@
 import {
+  BadRequestException,
   Body,
+  ConflictException,
   Controller,
+  Delete,
   Get,
   Inject,
   Injectable,
@@ -12,7 +15,7 @@ import {
   Put,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { PrismaClient } from '@prisma/client';
 import slugify from 'slugify';
 import { RAW_PRISMA } from '../prisma/prisma.module';
@@ -26,13 +29,13 @@ class CreatePlanDto {
   @IsString() name!: string;
   @IsOptional() @IsString() slug?: string;
   @IsInt() @Min(0) priceMonthly!: number; // minor units (cents)
-  @IsOptional() @IsString() currency?: string;
+  @IsOptional() @IsIn(['usd', 'inr']) currency?: string;
 }
 
 class UpdatePlanDto {
   @IsOptional() @IsString() name?: string;
   @IsOptional() @IsInt() @Min(0) priceMonthly?: number;
-  @IsOptional() @IsString() currency?: string;
+  @IsOptional() @IsIn(['usd', 'inr']) currency?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
@@ -60,7 +63,7 @@ export class PlansService {
   }
 
   async create(dto: CreatePlanDto) {
-    const currency = dto.currency ?? 'usd';
+    const currency = (dto.currency ?? 'usd').toLowerCase();
     let stripeProductId: string | undefined;
     let stripePriceId: string | undefined;
     if (this.stripeBilling.enabled) {
@@ -69,23 +72,39 @@ export class PlansService {
       stripeProductId = product.id;
       stripePriceId = price.id;
     }
-    return this.raw.plan.create({
-      data: {
-        name: dto.name,
-        slug: slug(dto.slug ?? dto.name),
-        priceMonthly: dto.priceMonthly,
-        currency,
-        stripeProductId,
-        stripePriceId,
-      },
-    });
+    try {
+      return await this.raw.plan.create({
+        data: {
+          name: dto.name,
+          slug: slug(dto.slug ?? dto.name),
+          priceMonthly: dto.priceMonthly,
+          currency,
+          stripeProductId,
+          stripePriceId,
+        },
+      });
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'P2002') {
+        throw new ConflictException('A plan with this name already exists');
+      }
+      throw err;
+    }
   }
 
   async update(id: number, dto: UpdatePlanDto) {
     const plan = await this.get(id);
+    const currency = dto.currency ? dto.currency.toLowerCase() : undefined;
     const priceChanged =
       (dto.priceMonthly !== undefined && dto.priceMonthly !== plan.priceMonthly) ||
-      (dto.currency !== undefined && dto.currency !== plan.currency);
+      (currency !== undefined && currency !== plan.currency);
+
+    // Only copy fields the caller actually sent so omitted values stay put.
+    const data = {
+      ...(dto.name !== undefined ? { name: dto.name } : {}),
+      ...(dto.priceMonthly !== undefined ? { priceMonthly: dto.priceMonthly } : {}),
+      ...(currency !== undefined ? { currency } : {}),
+      ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+    };
 
     let stripePriceId = plan.stripePriceId;
     if (priceChanged && this.stripeBilling.enabled) {
@@ -95,17 +114,29 @@ export class PlansService {
       const price = await this.stripeBilling.createPrice(
         productId,
         dto.priceMonthly ?? plan.priceMonthly,
-        dto.currency ?? plan.currency,
+        currency ?? plan.currency,
       );
       if (plan.stripePriceId) await this.stripeBilling.deactivatePrice(plan.stripePriceId);
       stripePriceId = price.id;
       return this.raw.plan.update({
         where: { id },
-        data: { ...dto, stripeProductId: productId, stripePriceId },
+        data: { ...data, stripeProductId: productId, stripePriceId },
       });
     }
 
-    return this.raw.plan.update({ where: { id }, data: dto });
+    return this.raw.plan.update({ where: { id }, data });
+  }
+
+  async remove(id: number) {
+    await this.get(id);
+    const inUse = await this.raw.subscription.count({ where: { planId: id } });
+    if (inUse > 0) {
+      throw new BadRequestException(
+        `This plan is assigned to ${inUse} workspace(s). Deactivate it instead of deleting.`,
+      );
+    }
+    await this.raw.plan.delete({ where: { id } });
+    return { ok: true };
   }
 }
 
@@ -130,6 +161,12 @@ export class PlansController {
   @SuperAdmin()
   update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdatePlanDto) {
     return this.plans.update(id, dto);
+  }
+
+  @Delete(':id')
+  @SuperAdmin()
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.plans.remove(id);
   }
 }
 

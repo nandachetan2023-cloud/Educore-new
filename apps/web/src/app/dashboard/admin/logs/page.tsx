@@ -96,8 +96,8 @@ export default function AdminLogsPage() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-[#EAE6DB] bg-white shadow-sm overflow-hidden">
-        <table className="w-full text-sm">
+      <div className="rounded-2xl border border-[#EAE6DB] bg-white shadow-sm overflow-x-auto">
+        <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-[#F9F7F4] border-b border-[#EAE6DB]">
             <tr>
               <th className="p-3 text-left font-semibold text-ink/70">Time</th>

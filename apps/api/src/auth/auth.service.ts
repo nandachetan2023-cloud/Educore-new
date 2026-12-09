@@ -20,7 +20,8 @@ import { TenantSuspendedException } from '../common/tenant-suspended.exception';
 import { TenantStatusCache } from '../common/tenant-status-cache.service';
 import { AuditService } from '../audit/audit.service';
 import { RegisterDto, LoginDto } from './dto';
-import { generateTwoFactorSecret, otpauthUrl, verifyTotp } from './two-factor.util';
+import { ClsService } from 'nestjs-cls';
+import { TENANT_CLS_KEY } from '../common/tenant-context';
 
 @Injectable()
 export class AuthService {
@@ -32,7 +33,25 @@ export class AuthService {
     private tenantStatusCache: TenantStatusCache,
     private audit: AuditService,
     private mail: MailService,
+    private cls: ClsService,
   ) {}
+
+  /**
+   * Tenant for a brand-new account: the request's resolved tenant when one is
+   * present, otherwise the first active workspace (mirrors the OTP path so a
+   * missing header never produces a tenant-0 account).
+   */
+  async resolveTenantId(): Promise<number> {
+    const fromContext = this.cls.get<number | undefined>(TENANT_CLS_KEY);
+    if (typeof fromContext === 'number' && fromContext > 0) return fromContext;
+    const first = await this.raw.tenant.findFirst({
+      where: { status: 'active' },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    if (!first) throw new BadRequestException('No workspace available for sign-up');
+    return first.id;
+  }
 
   // ── Registration (students & instructors only; admins are seeded/created
   // by a Superadmin). Requires a resolvable tenant — see tenant-context.ts;
@@ -52,6 +71,7 @@ export class AuthService {
 
     const user = await this.prisma.user.create({
       data: {
+        tenantId: await this.resolveTenantId(),
         name: dto.name,
         email: dto.email,
         phone: dto.phone,
@@ -62,91 +82,12 @@ export class AuthService {
       },
     });
 
-    // Non-blocking: the account is usable immediately, but a verification
-    // email goes out so we can gate publishing on a confirmed address.
-    await this.sendVerificationEmail(user).catch(() => {});
-
     return this.issueTokens({
       sub: user.id,
       principal: dto.role as Principal,
       email: user.email,
       tenantId: user.tenantId,
     });
-  }
-
-  /** Generates a token, stores it, and emails the verification link. */
-  private async sendVerificationEmail(
-    account: { id: number; email: string; name: string },
-    kind: 'user' | 'admin' = 'user',
-  ) {
-    const token = randomBytes(32).toString('hex');
-    const expires = new Date(Date.now() + 1000 * 60 * 60 * 24); // 24h
-    if (kind === 'admin') {
-      await this.raw.admin.update({
-        where: { id: account.id },
-        data: { emailVerifyToken: token, emailVerifyExpires: expires },
-      });
-    } else {
-      await this.raw.user.update({
-        where: { id: account.id },
-        data: { emailVerifyToken: token, emailVerifyExpires: expires },
-      });
-    }
-    const webUrl = this.config.get<string>('webUrl') ?? 'http://localhost:3000';
-    const link = `${webUrl}/verify-email?token=${encodeURIComponent(token)}`;
-    await this.mail.send(
-      account.email,
-      'Verify your email address',
-      `<p>Hi ${account.name || 'there'},</p><p>Please confirm your email address by opening <a href="${link}">this link</a>. It expires in 24 hours.</p><p>If you did not create this account, you can ignore this email.</p>`,
-    );
-  }
-
-  async verifyEmail(token: string) {
-    const user = await this.raw.user.findFirst({
-      where: { emailVerifyToken: token, emailVerifyExpires: { gt: new Date() } },
-      select: { id: true },
-    });
-    if (user) {
-      await this.raw.user.update({
-        where: { id: user.id },
-        data: { emailVerifiedAt: new Date(), emailVerifyToken: null, emailVerifyExpires: null },
-      });
-      return { ok: true };
-    }
-    const admin = await this.raw.admin.findFirst({
-      where: { emailVerifyToken: token, emailVerifyExpires: { gt: new Date() } },
-      select: { id: true },
-    });
-    if (admin) {
-      await this.raw.admin.update({
-        where: { id: admin.id },
-        data: { emailVerifiedAt: new Date(), emailVerifyToken: null, emailVerifyExpires: null },
-      });
-      return { ok: true };
-    }
-    throw new BadRequestException('This verification link is invalid or has expired');
-  }
-
-  /** Re-sends the verification email to the signed-in principal. */
-  async resendVerification(principal: AuthPrincipal) {
-    if (principal.principal === Principal.ADMIN) {
-      const account = await this.raw.admin.findUnique({
-        where: { id: principal.sub },
-        select: { id: true, email: true, name: true, emailVerifiedAt: true },
-      });
-      if (!account) throw new NotFoundException('Account not found');
-      if (account.emailVerifiedAt) return { ok: true, alreadyVerified: true };
-      await this.sendVerificationEmail(account, 'admin');
-      return { ok: true };
-    }
-    const account = await this.raw.user.findUnique({
-      where: { id: principal.sub },
-      select: { id: true, email: true, name: true, emailVerifiedAt: true },
-    });
-    if (!account) throw new NotFoundException('Account not found');
-    if (account.emailVerifiedAt) return { ok: true, alreadyVerified: true };
-    await this.sendVerificationEmail(account);
-    return { ok: true };
   }
 
   // ── Front-office login: principal is resolved from the user's own role ──
@@ -160,13 +101,6 @@ export class AuthService {
     }
     if (user.tenantId != null) await this.assertTenantActive(user.tenantId);
     const rememberMe = dto.rememberMe === true;
-    if (user.twoFactorEnabled) {
-      const challengeToken = await this.jwt.signAsync(
-        { sub: user.id, principal: user.role as Principal, email: user.email, tenantId: user.tenantId, tokenVersion: user.tokenVersion, purpose: '2fa', rememberMe },
-        { secret: this.config.get<string>('jwt.refreshSecret'), expiresIn: '5m' },
-      );
-      return { requiresTwoFactor: true, challengeToken };
-    }
     await this.audit.log({ action: 'auth.login', entity: 'user', entityId: user.id, actorId: user.id, actorName: user.email, actorRole: user.role });
     return this.issueTokens({
       sub: user.id,
@@ -174,6 +108,28 @@ export class AuthService {
       email: user.email,
       tenantId: user.tenantId,
     }, rememberMe);
+  }
+
+  /**
+   * Upgrades a signed-in student to instructor. Like a new instructor sign-up,
+   * the account starts as pending admin approval. Courses and enrollments are
+   * kept. Returns fresh tokens because the role is part of the token.
+   */
+  async becomeInstructor(principal: AuthPrincipal) {
+    const user = await this.prisma.user.findFirst({ where: { id: principal.sub } });
+    if (!user) throw new UnauthorizedException('Account no longer exists');
+    if (user.role !== 'student') throw new BadRequestException('Only student accounts can be upgraded');
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { role: 'instructor', approveStatus: 'pending' },
+    });
+    await this.audit.log({ action: 'auth.become_instructor', entity: 'user', entityId: user.id, actorId: user.id, actorName: user.email, actorRole: 'student' });
+    return this.issueTokens({
+      sub: user.id,
+      principal: Principal.INSTRUCTOR,
+      email: user.email,
+      tenantId: user.tenantId,
+    });
   }
 
   // ── Admin login (Admin table; Admin.email stays globally unique) ──
@@ -190,14 +146,6 @@ export class AuthService {
     }
 
     const rememberMe = dto.rememberMe === true;
-    if (account.twoFactorEnabled) {
-      const challengeToken = await this.jwt.signAsync(
-        { sub: account.id, principal, email: account.email, adminRole: account.role, tenantId: account.tenantId, tokenVersion: account.tokenVersion, purpose: '2fa', rememberMe },
-        { secret: this.config.get<string>('jwt.refreshSecret'), expiresIn: '5m' },
-      );
-      return { requiresTwoFactor: true, challengeToken };
-    }
-
     await this.audit.log({ action: 'auth.login', entity: 'admin', entityId: account.id, actorId: account.id, actorName: account.email, actorRole: `${principal}:${account.role}` });
     return this.issueTokens({
       sub: account.id,
@@ -208,108 +156,11 @@ export class AuthService {
     }, rememberMe);
   }
 
-  async setupTwoFactor(principal: AuthPrincipal) {
-    if (principal.principal === Principal.ADMIN) {
-      const account = await this.raw.admin.findUnique({ where: { id: principal.sub }, select: { email: true } });
-      if (!account) throw new NotFoundException('Account not found');
-      const secret = generateTwoFactorSecret();
-      await this.raw.admin.update({ where: { id: principal.sub }, data: { twoFactorSecret: secret, twoFactorEnabled: false } });
-      return { secret, otpauthUrl: otpauthUrl(secret, account.email) };
-    }
-    const account = await this.raw.user.findUnique({ where: { id: principal.sub }, select: { email: true } });
-    if (!account) throw new NotFoundException('Account not found');
-    const secret = generateTwoFactorSecret();
-    await this.raw.user.update({ where: { id: principal.sub }, data: { twoFactorSecret: secret, twoFactorEnabled: false } });
-    return { secret, otpauthUrl: otpauthUrl(secret, account.email) };
-  }
-
-  async enableTwoFactor(principal: AuthPrincipal, code: string) {
-    if (principal.principal === Principal.ADMIN) {
-      const account = await this.raw.admin.findUnique({ where: { id: principal.sub }, select: { twoFactorSecret: true } });
-      if (!account?.twoFactorSecret) throw new BadRequestException('Run 2FA setup first');
-      if (!verifyTotp(account.twoFactorSecret, code)) throw new UnauthorizedException('Invalid 2FA code');
-      await this.raw.admin.update({ where: { id: principal.sub }, data: { twoFactorEnabled: true } });
-      return { ok: true };
-    }
-    const account = await this.raw.user.findUnique({ where: { id: principal.sub }, select: { twoFactorSecret: true } });
-    if (!account?.twoFactorSecret) throw new BadRequestException('Run 2FA setup first');
-    if (!verifyTotp(account.twoFactorSecret, code)) throw new UnauthorizedException('Invalid 2FA code');
-    await this.raw.user.update({ where: { id: principal.sub }, data: { twoFactorEnabled: true } });
-    return { ok: true };
-  }
-
-  async disableTwoFactor(principal: AuthPrincipal, code: string) {
-    if (principal.principal === Principal.ADMIN) {
-      const account = await this.raw.admin.findUnique({ where: { id: principal.sub }, select: { twoFactorSecret: true, twoFactorEnabled: true } });
-      if (!account) throw new NotFoundException('Account not found');
-      if (account.twoFactorEnabled) {
-        if (!account.twoFactorSecret || !verifyTotp(account.twoFactorSecret, code)) throw new UnauthorizedException('Invalid 2FA code');
-      }
-      await this.raw.admin.update({ where: { id: principal.sub }, data: { twoFactorSecret: null, twoFactorEnabled: false } });
-      return { ok: true };
-    }
-    const account = await this.raw.user.findUnique({ where: { id: principal.sub }, select: { twoFactorSecret: true, twoFactorEnabled: true } });
-    if (!account) throw new NotFoundException('Account not found');
-    if (account.twoFactorEnabled) {
-      if (!account.twoFactorSecret || !verifyTotp(account.twoFactorSecret, code)) throw new UnauthorizedException('Invalid 2FA code');
-    }
-    await this.raw.user.update({ where: { id: principal.sub }, data: { twoFactorSecret: null, twoFactorEnabled: false } });
-    return { ok: true };
-  }
-
-  async verifyTwoFactor(challengeToken: string, code: string) {
-    let payload: any;
-    try {
-      payload = await this.jwt.verifyAsync(challengeToken, { secret: this.config.get<string>('jwt.refreshSecret') });
-    } catch {
-      throw new UnauthorizedException('Invalid or expired 2FA challenge');
-    }
-    if (payload?.purpose !== '2fa') throw new UnauthorizedException('Invalid 2FA challenge');
-
-    if (payload.principal === Principal.ADMIN) {
-      const account = await this.raw.admin.findUnique({
-        where: { id: payload.sub },
-        select: { id: true, email: true, role: true, tenantId: true, tokenVersion: true, twoFactorSecret: true, twoFactorEnabled: true },
-      });
-      if (!account || (payload.tokenVersion ?? 0) !== account.tokenVersion || !account.twoFactorEnabled || !account.twoFactorSecret) {
-        throw new UnauthorizedException('2FA is not enabled or this challenge has been revoked');
-      }
-      if (!verifyTotp(account.twoFactorSecret, code)) throw new UnauthorizedException('Invalid 2FA code');
-      if (account.tenantId != null) await this.assertTenantActive(account.tenantId);
-      await this.audit.log({ action: 'auth.login', entity: 'admin', entityId: account.id, actorId: account.id, actorName: account.email, actorRole: `${payload.principal}:${account.role}` });
-      return this.issueTokens({
-        sub: account.id,
-        principal: Principal.ADMIN,
-        email: account.email,
-        adminRole: account.role,
-        tenantId: account.tenantId,
-      }, payload.rememberMe === true);
-    }
-
-    const account = await this.raw.user.findUnique({
-      where: { id: payload.sub },
-      select: { id: true, email: true, role: true, tenantId: true, tokenVersion: true, twoFactorSecret: true, twoFactorEnabled: true },
-    });
-    if (!account || (payload.tokenVersion ?? 0) !== account.tokenVersion || !account.twoFactorEnabled || !account.twoFactorSecret) {
-      throw new UnauthorizedException('2FA is not enabled or this challenge has been revoked');
-    }
-    if (!verifyTotp(account.twoFactorSecret, code)) throw new UnauthorizedException('Invalid 2FA code');
-    await this.assertTenantActive(account.tenantId);
-    await this.audit.log({ action: 'auth.login', entity: 'user', entityId: account.id, actorId: account.id, actorName: account.email, actorRole: account.role });
-    return this.issueTokens({
-      sub: account.id,
-      principal: account.role as Principal,
-      email: account.email,
-      tenantId: account.tenantId,
-    }, payload.rememberMe === true);
-  }
-
   async refresh(refreshToken: string) {
     try {
       const payload = await this.jwt.verifyAsync<AuthPrincipal & { purpose?: string; rememberMe?: boolean }>(refreshToken, {
         secret: this.config.get<string>('jwt.refreshSecret'),
       });
-      if (payload?.purpose === '2fa') throw new UnauthorizedException('Invalid refresh token');
 
       let current: AuthPrincipal;
       if (payload.principal === Principal.ADMIN) {
@@ -567,146 +418,6 @@ export class AuthService {
       },
     });
     return { ...account, principal: user.principal };
-  }
-
-  /** Which social providers are configured (frontend hides the rest). */
-  oauthProviders() {
-    const oauth = this.config.get('oauth') as
-      | { google?: { clientId?: string }; github?: { clientId?: string } }
-      | undefined;
-    return { google: !!oauth?.google?.clientId, github: !!oauth?.github?.clientId };
-  }
-
-  /**
-   * Social sign-in: find-or-create a `User` from a verified OAuth profile.
-   * Provider emails are pre-verified, so `emailVerifiedAt` is set on link.
-   * Uses RAW_PRISMA with an explicit `tenantId` — OAuth callbacks arrive as
-   * plain browser redirects with no tenant headers/CLS context.
-   */
-  async loginOAuth(
-    profile: { provider: 'google' | 'github'; providerId: string; email: string; name: string; image?: string },
-    tenantId: number | null,
-    role: 'student' | 'instructor',
-  ) {
-    let tid = tenantId;
-    if (tid == null) {
-      const first = await this.raw.tenant.findFirst({
-        where: { status: 'active' },
-        orderBy: { id: 'asc' },
-        select: { id: true },
-      });
-      if (!first) throw new UnauthorizedException('No workspace available for sign-in');
-      tid = first.id;
-    } else {
-      await this.assertTenantActive(tid);
-    }
-
-    const idField = profile.provider === 'google' ? 'googleId' : 'githubId';
-    const email = profile.email.toLowerCase();
-    const name = profile.name?.trim() || email.split('@')[0];
-
-    // 1. Already linked → log straight in (tenant follows the account).
-    const linked = await this.raw.user.findUnique({ where: { [idField]: profile.providerId } as never });
-    if (linked) {
-      await this.assertTenantActive(linked.tenantId);
-      return this.issueTokens({
-        sub: linked.id,
-        principal: linked.role as Principal,
-        email: linked.email,
-        tenantId: linked.tenantId,
-      });
-    }
-
-    // 2. Email exists in this tenant → link the provider, verify the email.
-    const existing = await this.raw.user.findFirst({ where: { tenantId: tid, email } });
-    if (existing) {
-      const updated = await this.raw.user.update({
-        where: { id: existing.id },
-        data: {
-          [idField]: profile.providerId,
-          emailVerifiedAt: existing.emailVerifiedAt ?? new Date(),
-          image:
-            existing.image?.includes('avatar') && profile.image ? profile.image : existing.image,
-        } as never,
-      });
-      await this.assertTenantActive(updated.tenantId);
-      return this.issueTokens({
-        sub: updated.id,
-        principal: updated.role as Principal,
-        email: updated.email,
-        tenantId: updated.tenantId,
-      });
-    }
-
-    // 3. Brand-new account. OAuth proves email ownership, but instructor
-    // publishing still needs admin approval (same as email registration).
-    const created = await this.raw.user.create({
-      data: {
-        tenantId: tid,
-        email,
-        name,
-        image: profile.image ?? '/default-files/avatar.png',
-        password: await argon2.hash(`oauth:${profile.provider}:${profile.providerId}:${Date.now()}`),
-        role,
-        approveStatus: role === 'instructor' ? 'pending' : 'approved',
-        emailVerifiedAt: new Date(),
-        wallet: 0,
-        [idField]: profile.providerId,
-      } as never,
-    });
-    return this.issueTokens({
-      sub: created.id,
-      principal: created.role as Principal,
-      email: created.email,
-      tenantId: created.tenantId,
-    });
-  }
-
-  /**
-   * SAML sign-in: the IdP has already asserted the email address. Provision a
-   * student on first use (or reuse an existing account in the same tenant) and
-   * issue the same JWTs as every other login path.
-   */
-  async loginSaml(profile: { email: string; name?: string }, tenantId: number) {
-    await this.assertTenantActive(tenantId);
-    const email = profile.email.toLowerCase();
-    const name = profile.name?.trim() || email.split('@')[0];
-
-    const existing = await this.raw.user.findFirst({ where: { tenantId, email } });
-    if (existing) {
-      const user = existing.emailVerifiedAt
-        ? existing
-        : await this.raw.user.update({
-            where: { id: existing.id },
-            data: { emailVerifiedAt: new Date() },
-          });
-      return this.issueTokens({
-        sub: user.id,
-        principal: user.role as Principal,
-        email: user.email,
-        tenantId: user.tenantId,
-      });
-    }
-
-    const created = await this.raw.user.create({
-      data: {
-        tenantId,
-        email,
-        name,
-        image: '/default-files/avatar.png',
-        password: await argon2.hash(`saml:${tenantId}:${email}:${Date.now()}`),
-        role: 'student',
-        approveStatus: 'approved',
-        emailVerifiedAt: new Date(),
-        wallet: 0,
-      },
-    });
-    return this.issueTokens({
-      sub: created.id,
-      principal: created.role as Principal,
-      email: created.email,
-      tenantId: created.tenantId,
-    });
   }
 
   async issueTokens(payload: AuthPrincipal, rememberMe = true) {

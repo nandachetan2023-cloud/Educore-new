@@ -71,7 +71,7 @@ export function Navbar() {
         </form>
 
         {/* Actions */}
-        <div className="ml-auto hidden items-center gap-1 md:flex">
+        <div className="ml-auto hidden items-center gap-1 lg:flex">
           <Link href="/cart" aria-label="Cart" className="grid h-10 w-10 place-items-center rounded-full text-ink/70 transition hover:bg-surface hover:text-brand">
             <ShoppingCart className="h-5 w-5" strokeWidth={1.75} />
           </Link>
@@ -101,7 +101,7 @@ export function Navbar() {
 
         {/* Mobile toggle */}
         <button
-          className="ml-auto rounded-lg p-2 text-muted hover:bg-surface hover:text-ink md:hidden"
+          className="ml-auto rounded-lg p-2 text-muted hover:bg-surface hover:text-ink lg:hidden"
           onClick={() => setOpen((o) => !o)}
           aria-label="Toggle menu"
         >
@@ -110,7 +110,7 @@ export function Navbar() {
       </nav>
 
       {open && (
-        <div className="border-t border-line bg-card px-4 pb-5 pt-4 md:hidden">
+        <div className="border-t border-line bg-card px-4 pb-5 pt-4 lg:hidden">
           <form onSubmit={handleSearch} className="mb-4">
             <label className="relative flex items-center">
               <Search className="absolute left-4 h-4 w-4 text-muted" />

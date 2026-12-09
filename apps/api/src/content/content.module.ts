@@ -34,7 +34,16 @@ class ChapterDto {
 }
 
 enum StorageKind { upload = 'upload', youtube = 'youtube', vimeo = 'vimeo', external_link = 'external_link' }
-enum FileKind { video = 'video', audio = 'audio', doc = 'doc', file = 'file', pdf = 'pdf' }
+enum FileKind {
+  video = 'video',
+  audio = 'audio',
+  doc = 'doc',
+  file = 'file',
+  pdf = 'pdf',
+  quiz = 'quiz',
+  assignment = 'assignment',
+  embed = 'embed',
+}
 enum LessonKind { lesson = 'lesson', live = 'live' }
 
 class ReorderDto {

@@ -50,7 +50,7 @@ export default function StudentDashboard() {
     Promise.all([
       api<EnrolledCourse[]>('/learn').catch(() => []),
       api<StudentStats>('/dashboard/student').catch(() => null),
-      api<{ data: Course[] } | Course[]>('/courses?perPage=4', { auth: false }).catch(() => null),
+      api<{ data: Course[] } | Course[]>('/courses?perPage=4').catch(() => null),
     ]).then(([c, s, r]) => {
       setCourses(c ?? []);
       setStats(s);

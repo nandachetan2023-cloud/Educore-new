@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Inject, Injectable, Module, Param, ParseIntPipe, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Inject, Injectable, Module, Param, ParseIntPipe, Put, Query } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsBoolean, IsHexColor, IsNumber, IsOptional, IsString, ValidateNested,
+  IsArray, IsBoolean, IsHexColor, IsInt, IsNumber, IsOptional, IsString, ValidateNested,
 } from 'class-validator';
 import { ApiTags } from '@nestjs/swagger';
 import { PrismaClient } from '@prisma/client';
@@ -20,8 +20,10 @@ export interface Branding {
   commissionRate: number;
 }
 
-/** One tier of the storefront's pricing table. */
+/** One tier of the storefront's pricing table. When `planId` links it to a
+ * DB Plan, name/price/currency always sync from that plan (see syncPlans). */
 export interface LandingPlan {
+  planId?: number | null;
   name: string;
   tagline: string;
   price: number;
@@ -72,6 +74,7 @@ export const DEFAULT_LANDING_PLANS: LandingPlan[] = [
 const PLANS_SETTING_KEY = 'landing.plans';
 
 class LandingPlanDto {
+  @IsOptional() @IsInt() planId?: number | null;
   @IsString() name!: string;
   @IsOptional() @IsString() tagline?: string;
   @IsOptional() @IsNumber() price?: number;
@@ -239,10 +242,43 @@ export class BrandingService {
   }
 
   /**
-   * Storefront pricing table. Tenant override first, then the platform-level
-   * copy, then the built-in defaults — same fallback chain as the branding.
+   * Sync landing entries with DB Plans: when an entry links to a plan
+   * (by planId, or by name for legacy saved entries), its name, price and
+   * currency always come from that plan — editing a plan in Plans is
+   * reflected on the storefront immediately, with no landing re-save.
+   * Entries with no matching DB plan are returned unchanged.
+   */
+  private async syncPlans(plans: LandingPlan[]): Promise<LandingPlan[]> {
+    if (!plans.length) return plans;
+    const ids = [...new Set(plans.map((p) => p.planId).filter((v): v is number => typeof v === 'number'))];
+    const names = [...new Set(plans.filter((p) => p.planId == null).map((p) => p.name?.trim()).filter(Boolean) as string[])];
+    const or: Array<Record<string, unknown>> = [];
+    if (ids.length) or.push({ id: { in: ids } });
+    if (names.length) or.push({ name: { in: names } });
+    if (!or.length) return plans;
+    const rows = await this.raw.plan.findMany({
+      where: { OR: or } as never,
+      select: { id: true, name: true, priceMonthly: true, currency: true },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const byName = new Map(rows.map((r) => [r.name, r]));
+    return plans.map((p) => {
+      const db = (p.planId != null ? byId.get(p.planId) : undefined) ?? byName.get(p.name);
+      return db
+        ? { ...p, planId: db.id, name: db.name, price: db.priceMonthly / 100, currency: db.currency.toUpperCase() }
+        : p;
+    });
+  }
+
+  /**
+   * Storefront pricing table — synced from DB Plans. The rows are the active
+   * plans (ordered by price); saved landing entries only contribute their
+   * presentation (tagline, period, features, CTA, highlight) matched by
+   * planId/name. Legacy entries with no DB plan are dropped. If no plans
+   * exist yet, the saved/default table is returned as-is.
    */
   async getPlans(tenantId: number | null): Promise<LandingPlan[]> {
+    let saved: LandingPlan[] = [];
     const rows = await this.raw.setting.findMany({
       where: { key: PLANS_SETTING_KEY, OR: [{ tenantId }, { tenantId: null }] },
       orderBy: { tenantId: 'desc' },
@@ -252,7 +288,8 @@ export class BrandingService {
       try {
         const parsed = JSON.parse(row.value);
         if (Array.isArray(parsed) && parsed.length) {
-          return parsed.map((p: Partial<LandingPlan>) => ({
+          const mapped = parsed.map((p: Partial<LandingPlan>) => ({
+            planId: typeof p.planId === 'number' ? p.planId : null,
             name: String(p.name ?? 'Plan'),
             tagline: String(p.tagline ?? ''),
             price: Number(p.price ?? 0),
@@ -263,16 +300,55 @@ export class BrandingService {
             ctaHref: String(p.ctaHref ?? '/courses'),
             highlight: Boolean(p.highlight),
           }));
+          saved = await this.syncPlans(mapped);
+          break;
         }
       } catch {
         // Malformed override — fall through to the next source.
       }
     }
-    return DEFAULT_LANDING_PLANS;
+    if (!saved.length) {
+      saved = await this.syncPlans(DEFAULT_LANDING_PLANS.map((p) => ({ ...p })));
+    }
+
+    const dbPlans = await this.raw.plan.findMany({
+      where: { isActive: true },
+      orderBy: { priceMonthly: 'asc' },
+    });
+    if (!dbPlans.length) return saved;
+
+    const byPlanId = new Map(saved.filter((p) => p.planId != null).map((p) => [p.planId as number, p]));
+    const byName = new Map(saved.map((p) => [p.name, p]));
+    return dbPlans.map((db) => {
+      const pres = byPlanId.get(db.id) ?? byName.get(db.name);
+      const dbFeatures = Array.isArray(db.features) ? db.features.map(String) : [];
+      return {
+        planId: db.id,
+        name: db.name,
+        tagline: pres?.tagline ?? '',
+        price: db.priceMonthly / 100,
+        currency: db.currency.toUpperCase(),
+        period: pres?.period || 'per month',
+        features: pres?.features?.length ? pres.features : dbFeatures,
+        ctaLabel: pres?.ctaLabel || 'Get started',
+        ctaHref: pres?.ctaHref || '/courses',
+        highlight: Boolean(pres?.highlight),
+      };
+    });
   }
 
   async updatePlans(tenantId: number | null, plans: LandingPlanDto[]): Promise<LandingPlan[]> {
-    const cleaned = plans.map((p) => ({
+    // A planId that doesn't exist in Plans is a client bug — reject it
+    // instead of silently storing a stale copy.
+    const requestedIds = [...new Set(plans.map((p) => p.planId).filter((v): v is number => typeof v === 'number'))];
+    if (requestedIds.length) {
+      const found = await this.raw.plan.findMany({ where: { id: { in: requestedIds } }, select: { id: true } });
+      const foundIds = new Set(found.map((f) => f.id));
+      const missing = requestedIds.filter((id) => !foundIds.has(id));
+      if (missing.length) throw new BadRequestException(`Unknown plan id(s): ${missing.join(', ')}`);
+    }
+    const cleaned = await this.syncPlans(plans.map((p) => ({
+      planId: p.planId ?? null,
       name: p.name.trim(),
       tagline: p.tagline?.trim() ?? '',
       price: Number(p.price ?? 0),
@@ -282,7 +358,7 @@ export class BrandingService {
       ctaLabel: p.ctaLabel?.trim() || 'Get started',
       ctaHref: p.ctaHref?.trim() || '/courses',
       highlight: Boolean(p.highlight),
-    }));
+    })));
     const value = JSON.stringify(cleaned);
     const existing = await this.raw.setting.findFirst({ where: { tenantId, key: PLANS_SETTING_KEY } });
     if (existing) {

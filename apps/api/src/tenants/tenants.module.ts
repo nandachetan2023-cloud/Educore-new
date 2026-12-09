@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   Get,
   Injectable,
   Inject,
@@ -11,9 +12,11 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { ConfigService } from '@nestjs/config';
 import { IsEmail, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
 import * as argon2 from 'argon2';
 import { PrismaClient } from '@prisma/client';
@@ -23,6 +26,8 @@ import { Roles, SuperAdmin } from '../common/decorators';
 import { Principal } from '../common/enums';
 import { TenantStatusCache } from '../common/tenant-status-cache.service';
 import { AuditService } from '../audit/audit.service';
+import { StripeBillingService } from '../billing/stripe-billing.service';
+import { signTestPayment } from '../billing/test-payment';
 
 const slug = (t: string) => slugify(t, { lower: true, strict: true });
 
@@ -53,6 +58,12 @@ class CreateTenantDto {
   @IsOptional() @IsString() slug?: string;
 }
 
+class UpdateTenantDto {
+  @IsOptional() @IsString() tenantName?: string;
+  @IsOptional() @IsString() slug?: string;
+  @IsOptional() @IsInt() planId?: number;
+}
+
 const TENANT_INCLUDE = {
   owner: { select: { id: true, name: true, email: true } },
   subscription: { include: { plan: true } },
@@ -69,6 +80,8 @@ export class TenantsService {
     @Inject(RAW_PRISMA) private raw: PrismaClient,
     private tenantStatusCache: TenantStatusCache,
     private audit: AuditService,
+    private config: ConfigService,
+    private stripeBilling: StripeBillingService,
   ) {}
 
   list() {
@@ -102,12 +115,89 @@ export class TenantsService {
         data: { name: dto.adminName, email: dto.adminEmail, password: passwordHash, role: 'admin' },
       });
       const tenant = await tx.tenant.create({
-        data: { name: dto.tenantName, slug: tenantSlug, ownerAdminId: admin.id, status: 'active' },
+        // Payment is checked during creation: a new workspace starts unpaid
+        // (pending_setup / incomplete). On first sign-in its admin opens the
+        // setup wizard, picks a payment method and pays; the billing webhook
+        // then activates the tenant. Manual plans are activated by the
+        // operator via Reactivate once payment is received.
+        data: { name: dto.tenantName, slug: tenantSlug, ownerAdminId: admin.id, status: 'pending_setup' },
       });
       await tx.admin.update({ where: { id: admin.id }, data: { tenantId: tenant.id } });
-      await tx.subscription.create({ data: { tenantId: tenant.id, planId: plan.id, status: 'active' } });
+      await tx.subscription.create({ data: { tenantId: tenant.id, planId: plan.id, status: 'incomplete' } });
       return tx.tenant.findUnique({ where: { id: tenant.id }, include: TENANT_INCLUDE });
     });
+  }
+
+  async update(id: number, dto: UpdateTenantDto) {
+    const tenant = await this.get(id);
+
+    const name = dto.tenantName?.trim() || undefined;
+    const nextSlug = dto.slug?.trim() ? slug(dto.slug) : undefined;
+
+    if (nextSlug && nextSlug !== tenant.slug) {
+      const clash = await this.raw.tenant.findUnique({ where: { slug: nextSlug } });
+      if (clash) throw new ConflictException('A tenant with this slug already exists');
+    }
+
+    let plan: { id: number } | null = null;
+    if (dto.planId !== undefined) {
+      plan = await this.raw.plan.findUnique({ where: { id: dto.planId }, select: { id: true } });
+      if (!plan) throw new BadRequestException('Unknown plan');
+    }
+
+    const updated = await this.raw.$transaction(async (tx) => {
+      await tx.tenant.update({
+        where: { id },
+        data: {
+          ...(name !== undefined ? { name } : {}),
+          ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
+        },
+      });
+      if (plan) {
+        const subscription = await tx.subscription.findUnique({ where: { tenantId: id } });
+        if (subscription) {
+          await tx.subscription.update({ where: { tenantId: id }, data: { planId: plan.id } });
+        } else {
+          await tx.subscription.create({ data: { tenantId: id, planId: plan.id, status: 'active' } });
+        }
+      }
+      return tx.tenant.findUnique({ where: { id }, include: TENANT_INCLUDE });
+    });
+
+    this.tenantStatusCache.invalidate(id);
+    await this.audit.log({ action: 'tenant.update', entity: 'tenant', entityId: id, meta: { name: updated?.name } });
+    return updated;
+  }
+
+  /**
+   * Deletes a workspace that has never accumulated user/teaching data. A
+   * tenant with real content must be suspended instead so learner,
+   * instructor, course and order records are never orphaned.
+   */
+  async remove(id: number) {
+    const tenant = await this.get(id);
+    const [users, courses, orders] = await Promise.all([
+      this.raw.user.count({ where: { tenantId: id } }),
+      this.raw.course.count({ where: { tenantId: id } }),
+      this.raw.order.count({ where: { tenantId: id } }),
+    ]);
+    if (users > 0 || courses > 0 || orders > 0) {
+      throw new BadRequestException(
+        'This workspace has users, courses or orders. Suspend it instead of deleting.',
+      );
+    }
+
+    await this.raw.$transaction(async (tx) => {
+      await tx.subscription.deleteMany({ where: { tenantId: id } });
+      await tx.ssoConfig.deleteMany({ where: { tenantId: id } });
+      // Keep the admin accounts, but detach them from the removed workspace.
+      await tx.admin.updateMany({ where: { tenantId: id }, data: { tenantId: null } });
+      await tx.tenant.delete({ where: { id } });
+    });
+
+    this.tenantStatusCache.invalidate(id);
+    await this.audit.log({ action: 'tenant.delete', entity: 'tenant', entityId: id, meta: { name: tenant.name } });
+    return { ok: true };
   }
 
   async suspend(id: number) {
@@ -132,6 +222,51 @@ export class TenantsService {
     this.tenantStatusCache.invalidate(id);
     await this.audit.log({ action: 'tenant.reactivate', entity: 'tenant', entityId: id, meta: { name: tenant.name } });
     return tenant;
+  }
+
+  /**
+   * "Activate tenant" from Superadmin → Tenants: opens the payment app
+   * (Stripe Checkout) for this tenant's plan. The tenant becomes active
+   * automatically when the billing webhook confirms successful payment
+   * (see BillingService.activateFromCheckout) — no manual step needed.
+   */
+  async activateCheckout(id: number) {
+    const tenant = await this.raw.tenant.findUnique({
+      where: { id },
+      include: { owner: { select: { email: true } }, subscription: { include: { plan: true } } },
+    });
+    if (!tenant) throw new NotFoundException('Tenant not found');
+    if (tenant.status === 'active' && (tenant.subscription?.status === 'active' || tenant.subscription?.status === 'trialing')) {
+      return { alreadyActive: true };
+    }
+    const plan = tenant.subscription?.plan;
+    const webUrl = this.config.get<string>('webUrl');
+    if (!plan?.stripePriceId || !this.stripeBilling.enabled) {
+      // No Stripe price/account: in test mode, open the simulated
+      // test-payment app instead so activation can be exercised end-to-end.
+      if (this.config.get<boolean>('mockPaymentsEnabled') === true && plan) {
+        const token = signTestPayment(this.config.get<string>('jwt.accessSecret') ?? 'dev-access-secret', {
+          tenantId: tenant.id,
+          planId: plan.id,
+          planName: plan.name,
+          amountMinor: plan.priceMonthly,
+          currency: plan.currency,
+          returnTo: '/dashboard/superadmin?payment=success',
+        });
+        await this.audit.log({ action: 'tenant.activate-checkout', entity: 'tenant', entityId: id, meta: { planId: plan.id, testMode: true } });
+        return { url: `${webUrl}/payment/test-checkout?token=${token}`, testMode: true };
+      }
+      throw new BadRequestException('This plan is not set up for online billing yet — connect Stripe (STRIPE_SECRET_KEY) and save the plan price first, or enable ENABLE_MOCK_PAYMENTS=true for the test payment app.');
+    }
+    const session = await this.stripeBilling.createCheckoutSession({
+      tenantId: tenant.id,
+      priceId: plan.stripePriceId,
+      customerEmail: tenant.owner.email,
+      successUrl: `${webUrl}/dashboard/superadmin?payment=success`,
+      cancelUrl: `${webUrl}/dashboard/superadmin/tenants?payment=canceled`,
+    });
+    await this.audit.log({ action: 'tenant.activate-checkout', entity: 'tenant', entityId: id, meta: { planId: plan.id } });
+    return { url: session.url };
   }
 
   /**
@@ -313,6 +448,16 @@ export class TenantsController {
     return this.tenants.create(dto);
   }
 
+  @Put(':id')
+  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateTenantDto) {
+    return this.tenants.update(id, dto);
+  }
+
+  @Delete(':id')
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.tenants.remove(id);
+  }
+
   @Post(':id/suspend')
   suspend(@Param('id', ParseIntPipe) id: number) {
     return this.tenants.suspend(id);
@@ -321,6 +466,11 @@ export class TenantsController {
   @Post(':id/reactivate')
   reactivate(@Param('id', ParseIntPipe) id: number) {
     return this.tenants.reactivate(id);
+  }
+
+  @Post(':id/activate-checkout')
+  activateCheckout(@Param('id', ParseIntPipe) id: number) {
+    return this.tenants.activateCheckout(id);
   }
 }
 
@@ -344,7 +494,7 @@ export class PlatformController {
 }
 
 @Module({
-  providers: [TenantsService],
+  providers: [TenantsService, StripeBillingService],
   controllers: [TenantsController, PlatformController],
 })
 export class TenantsModule {}

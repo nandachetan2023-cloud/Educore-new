@@ -73,8 +73,8 @@ export default function HomePage() {
 
   useEffect(() => {
     Promise.all([
-      api<Paginated<Course>>('/courses?perPage=6', { auth: false }).catch(() => null),
-      api<Category[]>('/categories', { auth: false }).catch(() => []),
+      api<Paginated<Course>>('/courses?perPage=6').catch(() => null),
+      api<Category[]>('/categories').catch(() => []),
       api<HomeCms>('/cms/home', { auth: false }).catch(() => null),
       api<StorefrontOffer[]>('/coupons/offers', { auth: false }).catch(() => []),
       api<LandingPlan[]>('/landing/plans', { auth: false }).catch(() => []),

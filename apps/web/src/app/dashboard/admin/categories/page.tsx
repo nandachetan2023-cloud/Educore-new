@@ -141,7 +141,7 @@ export default function AdminCategoriesPage() {
       {error && <p className="mt-4 rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-500">{error}</p>}
       {msg && !error && <p className="mt-4 rounded-xl bg-green-500/10 px-4 py-3 text-sm text-green-600">{msg}</p>}
 
-      <div className="mt-5 overflow-hidden rounded-2xl border border-line bg-white shadow-sm">
+      <div className="mt-5 overflow-x-auto rounded-2xl border border-line bg-white shadow-sm">
         {categories.length === 0 ? (
           <div className="p-12 text-center text-sm text-muted">No categories yet — add your first one above.</div>
         ) : (

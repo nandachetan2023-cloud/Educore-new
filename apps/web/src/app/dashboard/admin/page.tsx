@@ -97,9 +97,24 @@ export default function AdminConsole() {
     if (user.principal !== 'admin') { router.push('/dashboard'); return; }
     // Superadmin has no tenant to moderate here — send them to the platform console.
     if (user.adminRole === 'super_admin') { router.push('/dashboard/superadmin'); return; }
-    api<Stats>('/dashboard/admin').then(setStats).catch(() => {});
-    api<Analytics>('/dashboard/admin/analytics').then(setAnalytics).catch(() => {});
-    api<ActivityRow[]>('/dashboard/admin/activity').then(setActivity).catch(() => setActivity([]));
+    let cancelled = false;
+    (async () => {
+      try {
+        const pm = await api<{ tenantStatus: string; subscriptionStatus: string | null }>('/billing/payment-methods');
+        // New tenants open the setup wizard first: it shows all payment
+        // methods and asks them to pay. Once paid (webhook activates the
+        // subscription), this check passes and the console loads normally.
+        if (!cancelled && (pm.tenantStatus === 'pending_setup' || pm.subscriptionStatus === 'incomplete')) {
+          router.push('/dashboard/admin/setup-wizard');
+          return;
+        }
+      } catch { /* ignore — fall through to the normal console */ }
+      if (cancelled) return;
+      api<Stats>('/dashboard/admin').then(setStats).catch(() => {});
+      api<Analytics>('/dashboard/admin/analytics').then(setAnalytics).catch(() => {});
+      api<ActivityRow[]>('/dashboard/admin/activity').then(setActivity).catch(() => setActivity([]));
+    })();
+    return () => { cancelled = true; };
   }, [user, authLoading]);
 
   const [courseStatus, setCourseStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
@@ -272,7 +287,7 @@ export default function AdminConsole() {
                 </section>
 
                 {analytics && (
-                  <section className="mt-5 grid gap-4 xl:grid-cols-3">
+                  <section className="mt-5 grid grid-cols-1 gap-4 xl:grid-cols-3">
                     <div className="overflow-hidden rounded-2xl border border-[#EAE6DB] bg-white p-6 xl:col-span-2">
                       <h2 className="text-[14.5px] font-semibold">Enrollments — last 30 days</h2>
                       <div className="mt-4 text-brand">
@@ -328,15 +343,15 @@ export default function AdminConsole() {
                   {activity?.map((a, i) => {
                     const tone = AVATAR_TONES[i % AVATAR_TONES.length];
                     return (
-                      <div key={a.id} className="flex items-center gap-4 border-b border-[#F5F3EC] px-6 py-3 last:border-0">
-                        <div className="flex w-[220px] shrink-0 items-center gap-2.5">
+                      <div key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[#F5F3EC] px-6 py-3 last:border-0">
+                        <div className="flex min-w-0 max-w-full shrink-0 items-center gap-2.5 sm:w-[220px]">
                           <div className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full text-[11px] font-bold" style={{ background: tone.bg, color: tone.fg }}>
                             {initials(a.studentName)}
                           </div>
                           <span className="truncate text-[13px] font-semibold">{a.studentName}</span>
                         </div>
-                        <span className="flex-1 truncate text-[13px] text-[#6E6A5F]">{a.courseTitle}</span>
-                        <span className="w-[90px] shrink-0 text-[13px] font-semibold">
+                        <span className="min-w-0 flex-1 truncate text-[13px] text-[#6E6A5F]">{a.courseTitle}</span>
+                        <span className="shrink-0 text-[13px] font-semibold sm:w-[90px]">
                           {new Intl.NumberFormat(undefined, { style: 'currency', currency: a.currency, maximumFractionDigits: 0 }).format(a.amount)}
                         </span>
                         <span

@@ -81,6 +81,9 @@ enum FileType {
   doc
   file
   pdf
+  quiz
+  assignment
+  embed
 }
 
 enum LessonType {

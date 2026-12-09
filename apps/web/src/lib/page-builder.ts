@@ -34,7 +34,6 @@ export const SITE_PAGE_TEMPLATES: SitePageTemplate[] = [
   { slug: 'login', title: 'Login', path: '/login' },
   { slug: 'register', title: 'Register', path: '/register' },
   { slug: 'reset-password', title: 'Reset password', path: '/reset-password' },
-  { slug: 'verify-email', title: 'Verify email', path: '/verify-email' },
 ];
 
 export function sitePageForSlug(slug: string): SitePageTemplate | undefined {

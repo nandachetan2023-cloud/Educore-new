@@ -74,8 +74,8 @@ export default function LogsPage() {
           </label>
         </div>
 
-        <section className="mt-5 overflow-hidden rounded-2xl border border-line bg-card shadow-sm">
-          <table className="w-full text-left text-sm">
+        <section className="mt-5 overflow-x-auto rounded-2xl border border-line bg-card shadow-sm">
+          <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="border-b border-line text-[11px] uppercase tracking-wider text-muted">
                 <tr>
                   <th className="px-5 py-3">Time</th>

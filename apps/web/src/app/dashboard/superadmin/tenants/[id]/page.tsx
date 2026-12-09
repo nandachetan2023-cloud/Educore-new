@@ -3,13 +3,27 @@
 import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Globe, Palette } from 'lucide-react';
+import { ArrowLeft, Globe, Palette, Pencil, Trash2 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
 import { SuperAdminShell } from '@/components/superadmin-shell';
 import { TenantStatusBadge } from '@/components/tenant-status-badge';
 import { ImageUpload } from '@/components/image-upload';
-import type { TenantRow, Branding } from '@/lib/types';
+import type { TenantRow, Branding, PlanRow } from '@/lib/types';
+
+/** Formats a plan's minor-unit amount in its own currency ($ or ₹). */
+function planPrice(amountMinor: number, currency: string): string {
+  const value = (amountMinor ?? 0) / 100;
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: (currency || 'usd').toUpperCase(),
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `${(currency || 'usd').toUpperCase()} ${value.toFixed(2)}`;
+  }
+}
 
 type DomainStatus = 'none' | 'pending' | 'verified' | 'failed';
 
@@ -46,6 +60,15 @@ export default function TenantDetailPage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Workspace details (name, slug, plan) — standard edit/update.
+  const [plans, setPlans] = useState<PlanRow[]>([]);
+  const [editing, setEditing] = useState(false);
+  const [editForm, setEditForm] = useState({ tenantName: '', slug: '', planId: '' });
+  const [editBusy, setEditBusy] = useState(false);
+  const [editMsg, setEditMsg] = useState<string | null>(null);
+  const [editErr, setEditErr] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
   // White-label branding for this tenant's admin (managed on their behalf).
   const [brand, setBrand] = useState<Branding | null>(null);
   const [brandBusy, setBrandBusy] = useState(false);
@@ -53,9 +76,19 @@ export default function TenantDetailPage() {
   const [brandErr, setBrandErr] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    api<TenantRow>(`/admin/tenants/${params.id}`).then(setTenant).catch((e) => setErr(e instanceof ApiError ? e.message : 'Failed to load tenant'));
+    api<TenantRow>(`/admin/tenants/${params.id}`)
+      .then((t) => {
+        setTenant(t);
+        setEditForm({
+          tenantName: t.name,
+          slug: t.slug,
+          planId: t.subscription ? String(t.subscription.plan.id) : '',
+        });
+      })
+      .catch((e) => setErr(e instanceof ApiError ? e.message : 'Failed to load tenant'));
     api<DomainInfo>(`/admin/tenants/${params.id}/domain`).then((d) => { setDomain(d); setDomainInput(d.customDomain ?? ''); }).catch(() => {});
     api<Branding>(`/admin/tenants/${params.id}/branding`).then(setBrand).catch(() => {});
+    api<PlanRow[]>('/admin/plans').then(setPlans).catch(() => {});
   }, [params.id]);
 
   useEffect(() => {
@@ -77,6 +110,43 @@ export default function TenantDetailPage() {
       setErr(e instanceof ApiError ? e.message : 'Failed');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const saveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tenant) return;
+    setEditBusy(true); setEditMsg(null); setEditErr(null);
+    try {
+      const updated = await api<TenantRow>(`/admin/tenants/${tenant.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          tenantName: editForm.tenantName.trim(),
+          slug: editForm.slug.trim(),
+          ...(editForm.planId ? { planId: Number(editForm.planId) } : {}),
+        }),
+      });
+      setTenant(updated);
+      setEditing(false);
+      setEditMsg('Workspace updated.');
+      load();
+    } catch (e) {
+      setEditErr(e instanceof ApiError ? e.message : 'Failed to update workspace');
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const deleteTenant = async () => {
+    if (!tenant) return;
+    if (!window.confirm(`Delete the "${tenant.name}" workspace? This cannot be undone.`)) return;
+    setDeleteBusy(true); setEditErr(null);
+    try {
+      await api(`/admin/tenants/${tenant.id}`, { method: 'DELETE' });
+      router.push('/dashboard/superadmin/tenants');
+    } catch (e) {
+      setEditErr(e instanceof ApiError ? e.message : 'Failed to delete workspace');
+      setDeleteBusy(false);
     }
   };
 
@@ -163,11 +233,84 @@ export default function TenantDetailPage() {
 
       {err && <p className="mt-4 rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{err}</p>}
 
-      <div className="mt-6 space-y-3 rounded-2xl border border-line bg-card p-6 shadow-sm">
-        <Row label="Owner" value={`${tenant.owner.name} (${tenant.owner.email})`} />
-        <Row label="Plan" value={tenant.subscription ? `${tenant.subscription.plan.name} — $${(tenant.subscription.plan.priceMonthly / 100).toFixed(2)}/mo` : 'None'} />
-        <Row label="Subscription status" value={tenant.subscription?.status ?? 'none'} />
-        <Row label="Created" value={new Date(tenant.createdAt).toLocaleString()} />
+      <div className="mt-6 rounded-2xl border border-line bg-card p-6 shadow-sm">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-bold text-ink">Workspace details</h2>
+          {!editing && (
+            <button
+              type="button"
+              onClick={() => { setEditing(true); setEditMsg(null); setEditErr(null); }}
+              className="btn-ghost inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm"
+            >
+              <Pencil className="h-3.5 w-3.5" /> Edit
+            </button>
+          )}
+        </div>
+
+        {editMsg && <p className="mb-4 rounded-xl bg-green-500/10 px-4 py-2.5 text-sm text-green-600">{editMsg}</p>}
+        {editErr && <p className="mb-4 rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{editErr}</p>}
+
+        {editing ? (
+          <form onSubmit={saveEdit} className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="edit-tenant-name">Workspace name</label>
+                <input
+                  id="edit-tenant-name"
+                  required
+                  className="input"
+                  value={editForm.tenantName}
+                  onChange={(e) => setEditForm((f) => ({ ...f, tenantName: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="edit-tenant-slug">Slug</label>
+                <input
+                  id="edit-tenant-slug"
+                  required
+                  className="input"
+                  value={editForm.slug}
+                  onChange={(e) => setEditForm((f) => ({ ...f, slug: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="edit-tenant-plan">Plan</label>
+                <select
+                  id="edit-tenant-plan"
+                  className="input"
+                  value={editForm.planId}
+                  onChange={(e) => setEditForm((f) => ({ ...f, planId: e.target.value }))}
+                >
+                  {editForm.planId === '' && <option value="">No plan</option>}
+                  {plans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {planPrice(p.priceMonthly, p.currency)}/mo
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <button disabled={editBusy} className="btn-primary rounded-full px-6 disabled:opacity-60">
+                {editBusy ? 'Saving…' : 'Save changes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setEditing(false); setEditErr(null); }}
+                className="btn-ghost rounded-full px-5"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-3">
+            <Row label="Owner" value={`${tenant.owner.name} (${tenant.owner.email})`} />
+            <Row label="Plan" value={tenant.subscription ? `${tenant.subscription.plan.name} — ${planPrice(tenant.subscription.plan.priceMonthly, tenant.subscription.plan.currency)}/mo` : 'None'} />
+            <Row label="Subscription status" value={tenant.subscription?.status ?? 'none'} />
+            <Row label="Created" value={new Date(tenant.createdAt).toLocaleString()} />
+          </div>
+        )}
       </div>
 
       <div className="mt-6 rounded-2xl border border-line bg-card p-6 shadow-sm sm:p-8">
@@ -176,6 +319,14 @@ export default function TenantDetailPage() {
           <span className={`rounded-full px-3 py-1 text-xs font-bold ${DOMAIN_STATUS_STYLE[domainStatus]}`}>{DOMAIN_STATUS_LABEL[domainStatus]}</span>
         </div>
         <p className="mt-1 text-sm text-muted">Serve this tenant's site on its own domain instead of the shared platform URL.</p>
+
+        {(domainStatus === 'pending' || domainStatus === 'failed') && domain?.customDomain && (
+          <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700">
+            <strong>SSL / HTTPS will not work</strong> until this domain is verified. Visitors will see{' '}
+            <code className="rounded bg-amber-500/15 px-1 font-mono text-xs">ERR_SSL_PROTOCOL_ERROR</code> until you
+            add the DNS TXT record below and click <strong>Verify domain</strong>.
+          </div>
+        )}
 
         {domainMsg && <p className="mt-4 rounded-xl bg-green-500/10 px-4 py-2.5 text-sm text-green-600">{domainMsg}</p>}
         {domainErr && <p className="mt-4 rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{domainErr}</p>}
@@ -282,13 +433,25 @@ export default function TenantDetailPage() {
           Suspending immediately blocks this tenant's admin, instructors, and students from logging in or using
           already-issued sessions — enforced on every request, not just at login.
         </p>
-        <button
-          onClick={toggleSuspend}
-          disabled={busy}
-          className={`mt-4 inline-flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-60 ${tenant.status === 'suspended' ? 'bg-green-600' : 'bg-red-600'}`}
-        >
-          {busy ? 'Working…' : tenant.status === 'suspended' ? 'Reactivate workspace' : 'Suspend workspace'}
-        </button>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <button
+            onClick={toggleSuspend}
+            disabled={busy}
+            className={`inline-flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-60 ${tenant.status === 'suspended' ? 'bg-green-600' : 'bg-amber-600'}`}
+          >
+            {busy ? 'Working…' : tenant.status === 'suspended' ? 'Reactivate workspace' : 'Suspend workspace'}
+          </button>
+          <button
+            onClick={deleteTenant}
+            disabled={deleteBusy}
+            className="inline-flex items-center justify-center gap-2 rounded-full border border-red-500/40 px-6 py-2.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/10 disabled:opacity-60"
+          >
+            <Trash2 className="h-4 w-4" /> {deleteBusy ? 'Deleting…' : 'Delete workspace'}
+          </button>
+        </div>
+        <p className="mt-3 text-xs text-muted">
+          A workspace can only be deleted before it has users, courses, or orders. Otherwise suspend it.
+        </p>
       </div>
     </SuperAdminShell>
   );

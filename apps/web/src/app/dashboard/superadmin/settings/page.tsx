@@ -213,24 +213,7 @@ export default function PlatformSettingsPage() {
             <p className="mt-1 text-xs text-muted">From: {env.mail.from}</p>
           </div>
 
-          {/* Social login */}
-          <div className="rounded-xl border border-line bg-surface p-5">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-bold text-ink">Social login</p>
-              <span className="text-xs text-muted">Empty keys = button hidden</span>
-            </div>
-            <ul className="mt-3 space-y-2 text-sm">
-              {[
-                { name: 'Google', ok: env.oauth.google.configured, env: 'GOOGLE_CLIENT_ID / SECRET' },
-                { name: 'GitHub', ok: env.oauth.github.configured, env: 'GITHUB_CLIENT_ID / SECRET' },
-              ].map((p) => (
-                <li key={p.name} className="flex items-center justify-between gap-3">
-                  <span className="text-muted">{p.name}</span>
-                  <StatusBadge ok={p.ok} okLabel={p.env} />
-                </li>
-              ))}
-            </ul>
-          </div>
+          {/* Social login removed — sign-in is email/password or phone OTP. */}
         </div>
       </section>
 

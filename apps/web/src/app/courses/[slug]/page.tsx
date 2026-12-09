@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -49,10 +49,10 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
   const [showAllSections, setShowAllSections] = useState(false);
 
   useEffect(() => {
-    api<CourseDetail>(`/courses/${slug}`, { auth: false })
+    api<CourseDetail>(`/courses/${slug}`)
       .then((c) => {
         setCourse(c);
-        api<{ data: Course[] } | Course[]>(`/courses?perPage=4`, { auth: false })
+        api<{ data: Course[] } | Course[]>(`/courses?perPage=4`)
           .then((r) => setRelated(((Array.isArray(r) ? r : r.data) ?? []).filter((x) => x.slug !== slug).slice(0, 3)))
           .catch(() => {});
       })
@@ -61,7 +61,8 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
   }, [slug]);
 
   const addToCart = async () => {
-    if (!user) return router.push(`/login?next=/courses/${slug}`);
+    // Come back with ?add=1 so the course goes into the cart right after login.
+    if (!user) return router.push(`/login?next=${encodeURIComponent(`/courses/${slug}?add=1`)}`);
     if (!course) return;
     setBusy(true);
     setMsg(null);
@@ -75,6 +76,18 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
       setBusy(false);
     }
   };
+
+  // Finish the "Add to Cart" that sent a logged-out visitor to the login page.
+  const pendingAddRef = useRef(true);
+  useEffect(() => {
+    if (!pendingAddRef.current || !user || !course) return;
+    pendingAddRef.current = false;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('add') !== '1') return;
+    url.searchParams.delete('add');
+    window.history.replaceState(null, '', url.toString());
+    void addToCart();
+  }, [user, course]);
 
   if (loading) return <div className="container-page py-20 text-center text-muted">Loading course…</div>;
   if (!course) return <div className="container-page py-20 text-center text-muted">Course not found.</div>;
@@ -312,9 +325,9 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
                 <button onClick={addToCart} disabled={busy} className="btn-primary mt-4 w-full rounded-xl py-3.5 text-[15px]">
                   {busy ? 'Adding…' : 'Add to Cart'}
                 </button>
-                <Link href="/cart" className="mt-2.5 block rounded-xl border border-brand/40 py-3.5 text-center text-[15px] font-bold text-brand transition hover:bg-brand-soft">
+                <button onClick={addToCart} disabled={busy} className="mt-2.5 block w-full rounded-xl border border-brand/40 py-3.5 text-center text-[15px] font-bold text-brand transition hover:bg-brand-soft">
                   Buy Now
-                </Link>
+                </button>
                 {msg && <p className="mt-3 text-center text-sm font-medium text-brand">{msg}</p>}
                 <p className="mt-3 text-center text-[13px] text-muted">30-Day Money-Back Guarantee</p>
 

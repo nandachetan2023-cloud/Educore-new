@@ -1,6 +1,6 @@
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
-import { Inter, Source_Serif_4 } from 'next/font/google';
+import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { Providers } from '@/lib/providers';
 import { Chrome, type Announcement } from '@/components/chrome';
@@ -8,20 +8,6 @@ import type { Branding } from '@/lib/types';
 import { API_INTERNAL_BASE } from '@/lib/api';
 
 const DEV_TENANT_COOKIE = 'educore.devTenant';
-
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-sans',
-  display: 'swap',
-});
-
-const serifDisplay = Source_Serif_4({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  style: ['normal', 'italic'],
-  variable: '--font-display',
-  display: 'swap',
-});
 
 const DEFAULT_BRANDING: Branding = {
   name: 'EduCore',
@@ -45,15 +31,13 @@ function requestHost(): string | undefined {
 }
 
 /**
- * Resolves branding for whichever tenant this request's host belongs to —
- * folded into the fetch URL itself (not just a header) because Next's fetch
- * Data Cache keys on the URL, not headers. A plain `${base}/branding` here
- * would let one tenant's cached response leak to another tenant's visitors
- * for the 60s revalidate window. This intentionally makes the root layout
- * dynamic (per-request), which is required for real per-host branding
- * rather than a build-time-static default.
+ * Resolves branding for whichever tenant this request's host belongs to.
+ * Uses cache: 'no-store' so each request gets a fresh per-host response —
+ * the root layout is already dynamic (calls headers()/cookies()), so there
+ * is no SSG benefit to caching here and a stale cache would leak one tenant's
+ * branding to another tenant's visitors.
  */
-async function getBranding(): Promise<Branding> {
+const getBranding = cache(async function getBranding(): Promise<Branding> {
   try {
     const base = API_INTERNAL_BASE;
     const devTenant = cookies().get(DEV_TENANT_COOKIE)?.value;
@@ -62,7 +46,7 @@ async function getBranding(): Promise<Branding> {
     if (devTenant) params.set('devTenant', devTenant);
     else if (host) params.set('host', host);
     const qs = params.toString();
-    const res = await fetch(`${base}/branding${qs ? `?${qs}` : ''}`, { next: { revalidate: 60 } });
+    const res = await fetch(`${base}/branding${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
     if (!res.ok) return DEFAULT_BRANDING;
     const data = await res.json();
     return {
@@ -77,7 +61,7 @@ async function getBranding(): Promise<Branding> {
   } catch {
     return DEFAULT_BRANDING;
   }
-}
+});
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -117,9 +101,7 @@ async function getAnnouncement(): Promise<Announcement> {
     if (devTenant) params.set('devTenant', devTenant);
     else if (host) params.set('host', host);
     const qs = params.toString();
-    const res = await fetch(`${base}/announcement${qs ? `?${qs}` : ''}`, {
-      next: { revalidate: 60 },
-    });
+    const res = await fetch(`${base}/announcement${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
     if (!res.ok) return fallback;
     return { ...fallback, ...(await res.json()) };
   } catch {
@@ -142,9 +124,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${serifDisplay.variable}`}
       style={{ '--brand-primary': primaryRgb, '--brand-secondary': secondaryRgb } as React.CSSProperties}
     >
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+      </head>
       <body className="font-sans">
         <Providers branding={branding}>
           <Chrome announcement={announcement}>{children}</Chrome>

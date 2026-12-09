@@ -301,8 +301,8 @@ function CouponTable({
   }
 
   return (
-    <div className="card overflow-hidden">
-      <table className="w-full text-left text-sm">
+    <div className="card overflow-x-auto">
+      <table className="w-full min-w-[640px] text-left text-sm">
         <thead className="border-b border-line text-[11px] uppercase tracking-wider text-muted">
           <tr>
             <th className="px-5 py-3 font-semibold">Code</th>
@@ -391,8 +391,8 @@ function OfferTable({
     o.status && (!o.startsAt || new Date(o.startsAt).getTime() <= now) && (!o.endsAt || new Date(o.endsAt).getTime() > now);
 
   return (
-    <div className="card overflow-hidden">
-      <table className="w-full text-left text-sm">
+    <div className="card overflow-x-auto">
+      <table className="w-full min-w-[640px] text-left text-sm">
         <thead className="border-b border-line text-[11px] uppercase tracking-wider text-muted">
           <tr>
             <th className="px-5 py-3 font-semibold">Offer</th>

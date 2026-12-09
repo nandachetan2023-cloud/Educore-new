@@ -407,8 +407,8 @@ echo    Passwords are configured in the root .env file.
 echo    Tick "administrator" for the two admin tiers.
 echo.
 echo    Superadmin shortcuts:
-echo    New or existing tenant setup:
-echo      %WEB_ORIGIN%/dashboard/superadmin/setup-wizard
+echo    Tenants and plans:
+echo      %WEB_ORIGIN%/dashboard/superadmin/tenants
 echo    White-label logo and favicon:
 echo      %WEB_ORIGIN%/dashboard/superadmin/white-label
 echo.

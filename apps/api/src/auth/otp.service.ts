@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, UnauthorizedException, Inject } from '@nestjs/common';
+import { Injectable, UnauthorizedException, Inject } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { RAW_PRISMA } from '../prisma/prisma.module';
@@ -47,7 +47,8 @@ export class OtpService {
     }
     this.store.delete(phone);
 
-    let user = await this.raw.user.findFirst({ where: { phone } });
+    const tenantId = await this.auth.resolveTenantId();
+    let user = await this.raw.user.findFirst({ where: { phone, tenantId } });
     if (!user) {
       user = await this.raw.user.create({
         data: {
@@ -60,7 +61,7 @@ export class OtpService {
           })(),
           role: 'student' as any,
           approveStatus: 'approved',
-          tenantId: 0,
+          tenantId,
         },
       });
     }

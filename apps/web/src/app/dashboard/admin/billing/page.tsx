@@ -17,6 +17,18 @@ interface MyBilling {
   } | null;
 }
 
+/** Formats a plan's minor-unit amount in its own currency ($ or ₹). */
+function planPrice(amountMinor: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: (currency || 'inr').toUpperCase(),
+    }).format(amountMinor / 100);
+  } catch {
+    return `${(currency || 'inr').toUpperCase()} ${(amountMinor / 100).toFixed(2)}`;
+  }
+}
+
 const STATUS_LABEL: Record<string, string> = {
   incomplete: 'Incomplete',
   trialing: 'Trialing',
@@ -39,10 +51,15 @@ export default function BillingPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [testMode, setTestMode] = useState(false);
 
   const load = useCallback(() => {
-    Promise.all([api<MyBilling>('/billing/me'), api<PlanRow[]>('/admin/plans')])
-      .then(([me, planRows]) => { setTenant(me); setPlans(planRows); })
+    Promise.all([
+      api<MyBilling>('/billing/me'),
+      api<PlanRow[]>('/admin/plans'),
+      api<{ testMode?: boolean }>('/billing/payment-methods').catch(() => null),
+    ])
+      .then(([me, planRows, pm]) => { setTenant(me); setPlans(planRows); setTestMode(Boolean(pm?.testMode)); })
       .catch((e) => setErr(e instanceof ApiError ? e.message : 'Failed to load billing info'))
       .finally(() => setLoading(false));
   }, []);
@@ -102,7 +119,7 @@ export default function BillingPage() {
               <div>
                 <div className="text-lg font-bold">{plan.name}</div>
                 <div className="text-sm text-muted">
-                  ${(plan.priceMonthly / 100).toFixed(2)}/mo · {plan.currency.toUpperCase()}
+                  {planPrice(plan.priceMonthly, plan.currency)}/mo
                 </div>
               </div>
               <span className={`badge ${sub?.status === 'active' || sub?.status === 'trialing' ? 'bg-green-500/15 text-green-600' : 'bg-amber-500/15 text-amber-600'}`}>
@@ -125,6 +142,10 @@ export default function BillingPage() {
                 <button onClick={checkout} disabled={busy} className="btn-primary">
                   {busy ? 'Starting…' : 'Subscribe with Stripe'}
                 </button>
+              ) : testMode ? (
+                <button onClick={checkout} disabled={busy} className="btn-primary">
+                  {busy ? 'Starting…' : 'Pay with Test Payment'}
+                </button>
               ) : (
                 <p className="text-sm text-muted">This plan isn't set up for online billing yet — contact the platform operator.</p>
               )}
@@ -143,7 +164,7 @@ export default function BillingPage() {
               <div key={p.id} className="flex items-center justify-between p-4">
                 <div>
                   <div className="font-semibold">{p.name}</div>
-                  <div className="text-sm text-muted">${(p.priceMonthly / 100).toFixed(2)}/mo · {p.currency.toUpperCase()}</div>
+                  <div className="text-sm text-muted">{planPrice(p.priceMonthly, p.currency)}/mo</div>
                 </div>
                 {plan?.id === p.id && <span className="badge bg-brand/15 text-brand">Current</span>}
               </div>

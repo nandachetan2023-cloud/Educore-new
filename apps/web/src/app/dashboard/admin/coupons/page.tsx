@@ -128,7 +128,7 @@ export default function MyCouponsPage() {
       <div style={{ fontFamily: 'var(--font-admin-body)' }}>
         <div className="mx-auto max-w-[1220px]">
           <Link href="/dashboard/admin" className="text-sm text-muted hover:text-brand">← Admin console</Link>
-          <header className="mb-6 mt-2 flex items-start justify-between gap-4">
+          <header className="mb-6 mt-2 flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="mb-1 text-[12.5px] font-semibold text-brand">SALES PROMOTIONS</p>
               <h1 className="text-[27px] font-semibold tracking-tight" style={{ fontFamily: 'var(--font-admin-display)' }}>Coupons</h1>
@@ -136,7 +136,7 @@ export default function MyCouponsPage() {
                 Create, edit and delete coupon codes for your workspace. Coupons are active by default. The Super Admin can schedule a future deactivation only.
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Link href="/dashboard/admin/coupons/analytics" className="btn-ghost gap-1.5">
                 <TrendingUp size={15} /> Analytics
               </Link>
@@ -198,8 +198,8 @@ export default function MyCouponsPage() {
                 />
               </section>
 
-              <section className="mt-6 overflow-hidden rounded-2xl border border-[#EAE6DB] bg-white">
-                <table className="w-full text-left text-sm">
+              <section className="mt-6 overflow-x-auto rounded-2xl border border-[#EAE6DB] bg-white">
+                <table className="w-full min-w-[640px] text-left text-sm">
                   <thead className="border-b border-[#F0EDE4] text-[11px] uppercase tracking-wider text-[#837F73]">
                     <tr>
                       <th className="px-5 py-3">Code</th>

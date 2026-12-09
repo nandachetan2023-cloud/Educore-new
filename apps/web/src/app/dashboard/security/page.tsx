@@ -11,7 +11,7 @@ import { useAuth, useBranding } from '@/lib/providers';
 import { DirectoryShell } from '@/components/directory-shell';
 
 export default function SecurityPage() {
-  const { user, loading: authLoading, logout, refresh } = useAuth();
+  const { user, loading: authLoading, logout } = useAuth();
   const branding = useBranding();
   const router = useRouter();
 
@@ -22,12 +22,6 @@ export default function SecurityPage() {
   const [passMsg, setPassMsg] = useState<string | null>(null);
   const [passErr, setPassErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [twoFaSecret, setTwoFaSecret] = useState<string | null>(null);
-  const [twoFaUrl, setTwoFaUrl] = useState<string | null>(null);
-  const [twoFaCode, setTwoFaCode] = useState('');
-  const [twoFaMsg, setTwoFaMsg] = useState<string | null>(null);
-  const [twoFaErr, setTwoFaErr] = useState<string | null>(null);
-  const [twoFaBusy, setTwoFaBusy] = useState(false);
 
   if (authLoading) return <div className="container-page py-20 text-center text-muted">Loading…</div>;
 
@@ -75,52 +69,6 @@ export default function SecurityPage() {
       setPassErr(e2 instanceof ApiError ? `${e2.message} (HTTP ${e2.status})` : 'Could not change your password');
     } finally {
       setBusy(false);
-    }
-  };
-
-  const setupTwoFactor = async () => {
-    setTwoFaErr(null); setTwoFaMsg(null);
-    setTwoFaBusy(true);
-    try {
-      const res = await api<{ secret: string; otpauthUrl: string }>('/auth/2fa/setup', { method: 'POST' });
-      setTwoFaSecret(res.secret);
-      setTwoFaUrl(res.otpauthUrl);
-    } catch (e2) {
-      setTwoFaErr(e2 instanceof ApiError ? e2.message : 'Could not start 2FA setup');
-    } finally {
-      setTwoFaBusy(false);
-    }
-  };
-
-  const enableTwoFactor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setTwoFaErr(null); setTwoFaMsg(null);
-    setTwoFaBusy(true);
-    try {
-      await api('/auth/2fa/enable', { method: 'POST', body: JSON.stringify({ code: twoFaCode }) });
-      setTwoFaMsg('Two-factor authentication enabled.');
-      setTwoFaSecret(null); setTwoFaUrl(null); setTwoFaCode('');
-      await refresh();
-    } catch (e2) {
-      setTwoFaErr(e2 instanceof ApiError ? e2.message : 'Could not enable 2FA');
-    } finally {
-      setTwoFaBusy(false);
-    }
-  };
-
-  const disableTwoFactor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setTwoFaErr(null); setTwoFaMsg(null);
-    setTwoFaBusy(true);
-    try {
-      await api('/auth/2fa/disable', { method: 'POST', body: JSON.stringify({ code: twoFaCode }) });
-      setTwoFaMsg('Two-factor authentication disabled.');
-      setTwoFaCode('');
-      await refresh();
-    } catch (e2) {
-      setTwoFaErr(e2 instanceof ApiError ? e2.message : 'Could not disable 2FA');
-    } finally {
-      setTwoFaBusy(false);
     }
   };
 
@@ -316,114 +264,6 @@ export default function SecurityPage() {
                 {passErr && <p className="sm:col-span-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">{passErr}</p>}
                 {passMsg && !passErr && <p className="sm:col-span-2 rounded-lg bg-green-500/10 px-3 py-2 text-sm text-green-600">{passMsg}</p>}
               </form>
-            </section>
-
-            {/* Two-factor authentication */}
-            <section className="rounded-2xl border border-line bg-card p-6 shadow-sm">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="grid h-10 w-10 place-items-center rounded-xl bg-violet-500/10 text-violet-600">
-                  <ShieldCheck className="h-5 w-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-bold text-ink">Two-Factor Authentication</h3>
-                  <p className="text-[13px] text-muted">
-                    Add a second step to sign-in using an authenticator app (Google Authenticator, Authy, 1Password).
-                  </p>
-                </div>
-                <span
-                  className={`rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wide ${
-                    user?.twoFactorEnabled ? 'bg-green-500/10 text-green-600' : 'bg-surface text-muted'
-                  }`}
-                >
-                  {user?.twoFactorEnabled ? 'Enabled' : 'Disabled'}
-                </span>
-              </div>
-
-              {twoFaErr && <p className="mt-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">{twoFaErr}</p>}
-              {twoFaMsg && !twoFaErr && <p className="mt-4 rounded-lg bg-green-500/10 px-3 py-2 text-sm text-green-600">{twoFaMsg}</p>}
-
-              {!user?.twoFactorEnabled && !twoFaSecret && (
-                <div className="mt-5">
-                  <button onClick={setupTwoFactor} disabled={twoFaBusy} className="btn-primary">
-                    {twoFaBusy ? 'Starting…' : 'Set up 2FA'}
-                  </button>
-                </div>
-              )}
-
-              {!user?.twoFactorEnabled && twoFaSecret && (
-                <form onSubmit={enableTwoFactor} className="mt-5 space-y-4">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-                    {twoFaUrl && (
-                      <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(twoFaUrl)}`}
-                        alt="Scan this QR code with your authenticator app"
-                        width={180}
-                        height={180}
-                        className="rounded-xl border border-line bg-white p-2"
-                      />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[13px] text-muted">
-                        Scan the QR code, or add this secret manually to your authenticator app:
-                      </p>
-                      <code className="mt-2 block break-all rounded-lg bg-surface px-3 py-2 text-[12px] font-semibold text-ink">
-                        {twoFaSecret}
-                      </code>
-                      {twoFaUrl && (
-                        <a href={twoFaUrl} className="mt-2 inline-block text-[13px] font-semibold text-brand hover:underline">
-                          Open in authenticator app
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="label">Enter the 6-digit code</label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      required
-                      placeholder="123456"
-                      className="input"
-                      value={twoFaCode}
-                      onChange={(e) => setTwoFaCode(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button disabled={twoFaBusy} className="btn-primary">
-                      {twoFaBusy ? 'Verifying…' : 'Enable 2FA'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setTwoFaSecret(null); setTwoFaUrl(null); setTwoFaCode(''); }}
-                      className="btn-ghost"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {user?.twoFactorEnabled && (
-                <form onSubmit={disableTwoFactor} className="mt-5 space-y-4">
-                  <div className="max-w-xs">
-                    <label className="label">Authenticator code</label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      required
-                      placeholder="123456"
-                      className="input"
-                      value={twoFaCode}
-                      onChange={(e) => setTwoFaCode(e.target.value)}
-                    />
-                  </div>
-                  <button disabled={twoFaBusy} className="rounded-full border border-red-500/40 px-5 py-2.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/10">
-                    {twoFaBusy ? 'Disabling…' : 'Disable 2FA'}
-                  </button>
-                </form>
-              )}
             </section>
 
             <p className="text-xs text-muted">

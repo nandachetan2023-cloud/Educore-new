@@ -5,8 +5,6 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  IsUrl,
-  MaxLength,
   MinLength,
 } from 'class-validator';
 
@@ -95,60 +93,4 @@ export class ChangeEmailDto {
 
   @IsEmail()
   newEmail!: string;
-}
-
-
-export class VerifyEmailDto {
-  @IsString()
-  @IsNotEmpty()
-  token!: string;
-}
-
-/**
- * SAML SSO configuration for the current tenant. The metadata URL is the
- * preferred input — the API fetches it and derives the SSO entry point and
- * signing certificate. The explicit fields are for IdPs without a metadata
- * endpoint.
- */
-export class SsoConfigDto {
-  @IsOptional()
-  @IsBoolean()
-  enabled?: boolean;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  label?: string;
-
-  @IsOptional()
-  @IsUrl({ require_protocol: true })
-  metadataUrl?: string;
-
-  @IsOptional()
-  @IsUrl({ require_protocol: true })
-  entryPoint?: string;
-
-  @IsOptional()
-  @IsString()
-  issuer?: string;
-
-  @IsOptional()
-  @IsString()
-  cert?: string;
-}
-
-export class TwoFactorCodeDto {
-  @IsString()
-  @IsNotEmpty()
-  code!: string;
-}
-
-export class TwoFactorVerifyDto {
-  @IsString()
-  @IsNotEmpty()
-  challengeToken!: string;
-
-  @IsString()
-  @IsNotEmpty()
-  code!: string;
 }

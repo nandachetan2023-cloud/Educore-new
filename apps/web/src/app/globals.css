@@ -1,4 +1,9 @@
-@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
+
+:root {
+  --font-sans: Arial, Helvetica, sans-serif;
+  --font-display: Arial, Helvetica, sans-serif;
+}
 
 @tailwind base;
 @tailwind components;
@@ -28,11 +33,13 @@
 body {
   background: rgb(var(--surface));
   color: rgb(var(--ink));
-  font-family: var(--font-sans, system-ui, sans-serif);
+  font-family: Arial, Helvetica, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 /* Responsiveness safety net: never let media or grids force horizontal scroll. */
-html, body { max-width: 100%; overflow-x: hidden; }
+/* overflow-x: clip (not hidden) so body does not become a scroll container and sticky headers keep working. */
+html { max-width: 100%; }
+body { max-width: 100%; overflow-x: clip; }
 img, video, iframe, svg, canvas { max-width: 100%; }
 *, *::before, *::after { box-sizing: border-box; }
 .container-page { max-width: 100%; }

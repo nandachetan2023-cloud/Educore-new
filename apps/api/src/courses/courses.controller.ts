@@ -12,7 +12,7 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import { CoursesService } from './courses.service';
 import { CourseQueryDto, CreateCourseDto, UpdateCourseDto } from './dto';
-import { Public, Roles, CurrentUser } from '../common/decorators';
+import { Public, OptionalAuth, Roles, CurrentUser } from '../common/decorators';
 import { Principal } from '../common/enums';
 
 @ApiTags('courses')
@@ -21,6 +21,7 @@ export class CoursesController {
   constructor(private courses: CoursesService) {}
 
   @Public()
+  @OptionalAuth()
   @Get()
   catalog(@Query() query: CourseQueryDto) {
     return this.courses.catalog(query);
@@ -42,6 +43,7 @@ export class CoursesController {
   }
 
   @Public()
+  @OptionalAuth()
   @Get(':slug')
   detail(@Param('slug') slug: string) {
     return this.courses.findBySlug(slug);

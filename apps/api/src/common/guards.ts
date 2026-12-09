@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
-import { IS_PUBLIC_KEY, ROLES_KEY, SUPER_ADMIN_KEY, AuthPrincipal } from './decorators';
+import { IS_PUBLIC_KEY, OPTIONAL_AUTH_KEY, ROLES_KEY, SUPER_ADMIN_KEY, AuthPrincipal } from './decorators';
 import { Principal } from './enums';
 
 /**
@@ -18,13 +18,22 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     super();
   }
 
-  canActivate(context: ExecutionContext) {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (isPublic) return true;
-    return super.canActivate(context);
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const targets = [context.getHandler(), context.getClass()];
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, targets);
+    if (!isPublic) return (await super.canActivate(context)) as boolean;
+
+    const optional = this.reflector.getAllAndOverride<boolean>(OPTIONAL_AUTH_KEY, targets);
+    const req = context.switchToHttp().getRequest();
+    if (optional && req?.headers?.authorization) {
+      try {
+        await super.canActivate(context);
+      } catch {
+        // Expired or invalid token: serve the public response anonymously.
+        req.user = undefined;
+      }
+    }
+    return true;
   }
 }
 

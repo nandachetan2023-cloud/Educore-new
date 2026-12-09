@@ -7,6 +7,7 @@ import { RAW_PRISMA } from '../prisma/prisma.module';
 import { TenantStatusCache } from '../common/tenant-status-cache.service';
 import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.module';
+import { ClsService } from 'nestjs-cls';
 import {
   ConflictException,
   UnauthorizedException,
@@ -23,6 +24,7 @@ describe('AuthService', () => {
   let config: { get: jest.Mock };
   let tenantStatusCache: { getStatus: jest.Mock; invalidate: jest.Mock };
   let mail: { send: jest.Mock };
+  let cls: { get: jest.Mock };
 
   beforeEach(async () => {
     prisma = {
@@ -53,6 +55,7 @@ describe('AuthService', () => {
       invalidate: jest.fn(),
     };
     mail = { send: jest.fn().mockResolvedValue(undefined) };
+    cls = { get: jest.fn().mockReturnValue(7) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -65,6 +68,7 @@ describe('AuthService', () => {
         { provide: TenantStatusCache, useValue: tenantStatusCache },
         { provide: AuditService, useValue: { log: jest.fn() } },
         { provide: MailService, useValue: mail },
+        { provide: ClsService, useValue: cls },
       ],
     }).compile();
 
@@ -103,7 +107,7 @@ describe('AuthService', () => {
       const result = await service.register(dto);
 
       expect(prisma.user.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ name: dto.name, email: dto.email, role: 'student' }),
+        data: expect.objectContaining({ tenantId: 7, name: dto.name, email: dto.email, role: 'student' }),
       });
       expect(result).toEqual({
         accessToken: 'access-token',
@@ -112,32 +116,18 @@ describe('AuthService', () => {
       });
     });
 
-    it('stores a verification token and emails a link after registering', async () => {
+    it('falls back to the first active tenant when no tenant context is set', async () => {
+      cls.get.mockReturnValue(undefined);
+      raw.tenant.findFirst.mockResolvedValue({ id: 3 });
       prisma.user.findFirst.mockResolvedValue(null);
-      prisma.user.create.mockResolvedValue({
-        id: 5,
-        name: 'Jane',
-        email: 'jane@example.com',
-        role: 'student',
-        tenantId: 7,
+      prisma.user.create.mockResolvedValue({ id: 8, role: 'student', email: 'new@example.com', tenantId: 3 });
+
+      await service.register({ ...dto, email: 'new@example.com' });
+
+      expect(raw.tenant.findFirst).toHaveBeenCalled();
+      expect(prisma.user.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ tenantId: 3 }),
       });
-
-      await service.register({ ...dto, name: 'Jane', email: 'jane@example.com' });
-
-      expect(raw.user.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 5 },
-          data: expect.objectContaining({
-            emailVerifyToken: expect.any(String),
-            emailVerifyExpires: expect.any(Date),
-          }),
-        }),
-      );
-      expect(mail.send).toHaveBeenCalledWith(
-        'jane@example.com',
-        expect.stringContaining('Verify'),
-        expect.stringContaining('/verify-email?token='),
-      );
     });
 
     it('throws ConflictException when the email is already registered', async () => {      prisma.user.findFirst.mockResolvedValue({ id: 1 });

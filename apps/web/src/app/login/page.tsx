@@ -7,7 +7,7 @@ import { ArrowRight, ChevronDown, Eye, EyeOff, KeyRound, Lock, Mail, Smartphone 
 
 import { api, tokenStore, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
-import { AuthShell, SecureBadges, SocialButtons } from '@/components/auth-panel';
+import { AuthShell, SecureBadges } from '@/components/auth-panel';
 
 function LoginInner() {
   const router = useRouter();
@@ -20,8 +20,6 @@ function LoginInner() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [challengeToken, setChallengeToken] = useState<string | null>(null);
-  const [twoFactorCode, setTwoFactorCode] = useState('');
   const [showPhone, setShowPhone] = useState(false);
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
@@ -29,48 +27,17 @@ function LoginInner() {
   const [otpBusy, setOtpBusy] = useState(false);
   const [otpDevCode, setOtpDevCode] = useState<string | null>(null);
 
-  const oauthError = params.get('error');
-  const oauthErrorMessage =
-    oauthError === 'oauth_denied'
-      ? 'Social sign-in was cancelled — please try again or use email.'
-      : oauthError === 'saml_unavailable'
-        ? 'Single sign-on is not configured for this workspace.'
-        : oauthError === 'saml_failed'
-          ? 'Single sign-on failed — please try again or use email.'
-          : oauthError
-            ? 'Social sign-in failed — please try again or use email.'
-            : null;
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      if (challengeToken) {
-        const res = await api<{ accessToken: string; refreshToken: string; principal: string }>('/auth/2fa/verify', {
-          method: 'POST',
-          auth: false,
-          body: JSON.stringify({ challengeToken, code: twoFactorCode }),
-        });
-        tokenStore.set(res.accessToken, res.refreshToken, remember);
-        await refresh();
-        const next = params.get('next');
-        router.push(next ?? (res.principal === 'admin' ? '/dashboard/admin' : res.principal === 'instructor' ? '/dashboard/instructor' : '/dashboard'));
-        return;
-      }
       const path = isAdmin ? '/auth/admin/login' : '/auth/login';
-      const res = await api<{ accessToken?: string; refreshToken?: string; principal?: string; requiresTwoFactor?: boolean; challengeToken?: string }>(path, {
+      const res = await api<{ accessToken: string; refreshToken: string; principal: string }>(path, {
         method: 'POST',
         auth: false,
         body: JSON.stringify({ email, password, rememberMe: remember }),
       });
-      if (res.requiresTwoFactor && res.challengeToken) {
-        setChallengeToken(res.challengeToken);
-        setTwoFactorCode('');
-        setError(null);
-        return;
-      }
-      if (!res.accessToken || !res.refreshToken) throw new Error('Login failed');
       tokenStore.set(res.accessToken, res.refreshToken, remember);
       await refresh();
       const next = params.get('next');
@@ -95,6 +62,7 @@ function LoginInner() {
       setOtpBusy(false);
     }
   };
+
   const verifyOtp = async () => {
     setOtpBusy(true);
     setError(null);
@@ -120,11 +88,7 @@ function LoginInner() {
           </span>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">Welcome back</h1>
         </div>
-        <p className="text-[15px] leading-relaxed text-muted">Sign in to continue your learning journey.</p>
-      </div>
-
-      <div className="mt-6">
-        <SocialButtons />
+        <p className="text-[15px] leading-relaxed text-muted">Sign in with your email and password.</p>
       </div>
 
       <form onSubmit={submit} className="mt-6 space-y-5">
@@ -148,7 +112,7 @@ function LoginInner() {
         <div>
           <div className="flex items-center justify-between">
             <label htmlFor="password" className="label !mb-0">Password</label>
-            <Link href="/forgot-password" className="text-[13px] font-semibold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded">
+            <Link href="/forgot-password" className="rounded text-[13px] font-semibold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40">
               Forgot password?
             </Link>
           </div>
@@ -168,40 +132,12 @@ function LoginInner() {
               type="button"
               onClick={() => setShowPw((s) => !s)}
               aria-label={showPw ? 'Hide password' : 'Show password'}
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-muted transition hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded"
+              className="absolute right-4 top-1/2 -translate-y-1/2 rounded text-muted transition hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
             >
               {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
         </div>
-
-        {challengeToken && (
-          <div className="space-y-2 rounded-xl border border-line bg-surface p-4">
-            <label htmlFor="twoFactor" className="label">Authenticator code</label>
-            <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
-              <input
-                id="twoFactor"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                required
-                placeholder="123456"
-                value={twoFactorCode}
-                onChange={(e) => setTwoFactorCode(e.target.value)}
-                className="input pl-11"
-                autoComplete="one-time-code"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => { setChallengeToken(null); setTwoFactorCode(''); }}
-              className="text-xs font-medium text-muted underline-offset-2 transition hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded"
-            >
-              Use a different account
-            </button>
-          </div>
-        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
           <label htmlFor="remember" className="flex cursor-pointer items-center gap-2 text-muted">
@@ -209,7 +145,6 @@ function LoginInner() {
               id="remember"
               type="checkbox"
               checked={remember}
-              disabled={Boolean(challengeToken)}
               onChange={(e) => setRemember(e.target.checked)}
               className="h-4 w-4 rounded border-line accent-brand focus-visible:ring-2 focus-visible:ring-brand/40"
             />
@@ -227,7 +162,6 @@ function LoginInner() {
           </label>
         </div>
 
-        {oauthErrorMessage && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{oauthErrorMessage}</p>}
         {error && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{error}</p>}
 
         <button type="submit" disabled={busy} className="btn-primary w-full rounded-xl py-3.5 text-[15px] disabled:opacity-60">
@@ -322,7 +256,7 @@ function LoginInner() {
 
       <p className="mt-6 text-center text-sm text-muted">
         Don&apos;t have an account?{' '}
-        <Link href="/register" className="font-semibold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded">
+        <Link href="/register" className="rounded font-semibold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40">
           Sign up
         </Link>
       </p>
