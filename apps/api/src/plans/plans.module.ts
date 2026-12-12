@@ -136,7 +136,22 @@ export class PlansService {
       );
     }
     await this.raw.plan.delete({ where: { id } });
+    await this.dropFromHomepage(id);
     return { ok: true };
+  }
+
+  /** Removes a deleted plan from the homepage "Show on website" list (setting `landing.planIds`). */
+  private async dropFromHomepage(id: number) {
+    const row = await this.raw.setting.findFirst({ where: { tenantId: null, key: 'landing.planIds' } });
+    if (!row?.value) return;
+    let ids: unknown;
+    try {
+      ids = JSON.parse(row.value);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(ids) || !ids.includes(id)) return;
+    await this.raw.setting.update({ where: { id: row.id }, data: { value: JSON.stringify(ids.filter((v) => v !== id)) } });
   }
 }
 

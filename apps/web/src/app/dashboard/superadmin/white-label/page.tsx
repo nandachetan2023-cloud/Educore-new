@@ -35,12 +35,9 @@ export default function WhiteLabelPage() {
   });
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState(false);
-  // Active DB plans feed the platform homepage pricing table automatically
-  // (synced server-side) — there is no manual plan editing here.
+  // Which plans the homepage shows is switched per plan on the Plans page; shown here read-only.
   const [dbPlans, setDbPlans] = useState<PlanRow[]>([]);
-  // The one plan featured on the homepage (null = none chosen yet).
-  const [selected, setSelected] = useState<number | null>(null);
-  // Whether a selection is saved at all (none saved = every active plan shows).
+  // Saved homepage plan ids (null = none saved, so every active plan shows).
   const [savedIds, setSavedIds] = useState<number[] | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -75,18 +72,12 @@ export default function WhiteLabelPage() {
       ]).then(([plans, sel]) => {
         setDbPlans(plans);
         setSavedIds(sel.planIds);
-        // Pre-select the saved plan only when exactly one active plan is saved.
-        const activeSaved = (sel.planIds ?? []).filter((id) => plans.some((p) => p.id === id && p.isActive));
-        setSelected(activeSaved.length === 1 ? activeSaved[0] : null);
       }).catch(() => {}),
     ]).finally(() => setLoading(false));
   }, [user, authLoading]);
 
   const set = (k: keyof Branding) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
-  const activePlans = dbPlans.filter((p) => p.isActive);
-  const shownCount = savedIds == null
-    ? activePlans.length
-    : activePlans.filter((p) => savedIds.includes(p.id)).length;
+  const shownPlans = dbPlans.filter((p) => p.isActive && (savedIds == null || savedIds.includes(p.id)));
 
   const save = async () => {
     setBusy(true); setMsg(null); setErr(null);
@@ -95,12 +86,6 @@ export default function WhiteLabelPage() {
         method: 'PUT',
         body: JSON.stringify({ ...form, commissionRate: String(form.commissionRate) }),
       });
-      if (selected != null) {
-        await api('/admin/landing/plan-selection', {
-          method: 'PUT',
-          body: JSON.stringify({ planIds: [selected] }),
-        });
-      }
       setMsg('Saved. Applying…');
       setTimeout(() => window.location.assign('/dashboard/superadmin/white-label'), 700);
     } catch (e) {
@@ -172,45 +157,30 @@ export default function WhiteLabelPage() {
             </div>
           </div>
 
-          {/* Homepage plans — synced from Plans */}
+          {/* Homepage plans: switched per plan on the Plans page */}
           <div className="card space-y-4 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-bold">Homepage plans</h2>
-                <p className="mt-1 text-sm text-muted">
-                  Choose the one plan shown in the &ldquo;Launch your own branded academy&rdquo; section of the
-                  platform homepage. Its name, monthly price and currency come from the plan. A visitor&apos;s
-                  button opens the contact form with that plan filled in. Tenant sites never show this section.
-                </p>
-              </div>
+            <div>
+              <h2 className="font-bold">Homepage plans</h2>
+              <p className="mt-1 text-sm text-muted">
+                The plans listed in the &ldquo;Launch your own branded academy&rdquo; section of the platform homepage.
+                Turn each plan on or off with &ldquo;Show on website&rdquo; on the{' '}
+                <Link href="/dashboard/superadmin/plans" className="font-semibold text-brand hover:underline">Plans</Link> page.
+                Tenant sites never show this section.
+              </p>
             </div>
-            {activePlans.length === 0 ? (
+            {shownPlans.length === 0 ? (
               <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
-                No active plans to select. Create one under{' '}
-                <Link href="/dashboard/superadmin/plans" className="font-semibold underline">Plans</Link> first.
+                No plans are shown on the website, so the homepage hides the pricing section.
               </p>
             ) : (
-              <>
-                <ul className="divide-y divide-line rounded-xl border border-line">
-                  {activePlans.map((dp) => (
-                    <li key={dp.id}>
-                      <label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-line/30">
-                        <input type="radio" name="homepage-plan" className="h-4 w-4 accent-brand"
-                          checked={selected === dp.id}
-                          onChange={() => setSelected(dp.id)} />
-                        <span className="flex-1 font-semibold text-ink">{dp.name}</span>
-                        <span className="text-muted">{planPrice(dp.priceMonthly, dp.currency)}/mo · {dp.currency.toUpperCase()}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                {selected == null && (
-                  <p className="text-sm text-amber-700">
-                    No plan chosen yet. The homepage currently shows {shownCount === 1 ? '1 plan' : `${shownCount} plans`}. Pick one and save.
-                  </p>
-                )}
-                <p className="text-xs text-muted">Saved with &ldquo;Save changes&rdquo;.</p>
-              </>
+              <ul className="divide-y divide-line rounded-xl border border-line">
+                {shownPlans.map((dp) => (
+                  <li key={dp.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+                    <span className="flex-1 font-semibold text-ink">{dp.name}</span>
+                    <span className="text-muted">{planPrice(dp.priceMonthly, dp.currency)}/mo · {dp.currency.toUpperCase()}</span>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
 

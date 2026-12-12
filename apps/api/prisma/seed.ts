@@ -85,6 +85,9 @@ async function main() {
   await prisma.tenant.deleteMany();
   await prisma.admin.deleteMany();
   await prisma.plan.deleteMany();
+  // The homepage plan switches store plan ids; the plans below get new ids, so
+  // clear them and the homepage shows every active plan again.
+  await prisma.setting.deleteMany({ where: { tenantId: null, key: 'landing.planIds' } });
 
   console.log('› Platform: superadmin…');
   // The platform operator — tenantId stays null. Sells/creates tenants below.

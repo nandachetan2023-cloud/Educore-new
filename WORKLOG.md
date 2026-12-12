@@ -127,3 +127,11 @@
 - Learn/Teach toggle at the top with a clearly filled selected state; Teach changes the subtitle (admin review of new instructors) and the button to "Create instructor account".
 - Login, forgot-password and reset-password keep the original two-panel layout.
 - Verified in Chrome: sign-up as Teach saves a pending instructor and opens the instructor dashboard; sign-up as Learn saves a student and opens the student dashboard (test accounts removed).
+
+### Homepage plans: "Show on website" switch per plan
+- Replaces the single-plan choice above: each card on Superadmin › Plans has a "Show on website" switch and an "On website" badge, and the homepage lists every plan switched on (cheapest first). Any number is allowed; none hides the pricing section.
+- Inactive plans can't be switched on; deactivating a plan hides it, reactivating shows it again. New plans start switched off once a choice has been saved.
+- The White label page no longer has its own plan picker (it would overwrite the switches on save); it lists the plans on the website with a link to Plans.
+- Deleting a plan removes it from the homepage list; the demo seed clears the list because it recreates plans with new ids (otherwise the homepage pricing section would vanish after a re-seed).
+- Same setting and endpoint as before (`landing.planIds`, `PUT /admin/landing/plan-selection`), now accepting any number of active plan ids.
+- Verified in Chrome as super admin: switching Starter and Pro on showed all three plans on the homepage, switching Pro off removed it, and the switches kept their state after reload.

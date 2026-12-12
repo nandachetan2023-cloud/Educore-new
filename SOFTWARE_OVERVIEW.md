@@ -77,6 +77,7 @@ by hiding interface elements.
 
 - Create, inspect, activate, suspend, and manage tenant workspaces.
 - Define subscription plans and manage tenant billing through Stripe.
+- Choose which plans the platform homepage lists, with a "Show on website" switch on each plan.
 - Manage platform admins, their roles, and tenant assignments.
 - Manage platform branding, platform settings, payment credentials, and
   operational/audit views.

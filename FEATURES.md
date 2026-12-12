@@ -88,7 +88,7 @@ A white-label learning management system and online course marketplace. Deploy i
 - **Per-workspace branding** — each workspace under the multi-tenant model can carry its own identity and custom domain
 
 ### Multi-workspace and billing
-- **Sell the platform as a subscription** — plan definitions, recurring revenue tracking and per-workspace subscriptions
+- **Sell the platform as a subscription** — plan definitions, recurring revenue tracking and per-workspace subscriptions; choose which plans your homepage pricing section lists
 - **Custom domains** — register, verify and route a domain to a specific workspace
 - **Workspace lifecycle** — activate, suspend and reactivate tenant accounts
 

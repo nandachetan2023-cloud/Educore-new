@@ -4,7 +4,7 @@ import { DEV_TENANT_HEADER } from '../common/tenant-context';
 import { ConfigService } from '@nestjs/config';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsHexColor, IsInt, IsNumber, IsOptional, IsString, ValidateNested,
+  ArrayMaxSize, IsArray, IsBoolean, IsHexColor, IsInt, IsNumber, IsOptional, IsString, ValidateNested,
 } from 'class-validator';
 import { ApiTags } from '@nestjs/swagger';
 import { PrismaClient } from '@prisma/client';
@@ -74,12 +74,12 @@ export const DEFAULT_LANDING_PLANS: LandingPlan[] = [
 ];
 
 const PLANS_SETTING_KEY = 'landing.plans';
-/** JSON array holding the one plan id the Superadmin chose to show on the homepage. Absent = every active plan. */
+/** JSON array of the plan ids the Superadmin switched on for the homepage. Absent = every active plan. */
 const PLAN_SELECTION_KEY = 'landing.planIds';
 
 class PlanSelectionDto {
-  // Exactly one plan is featured on the homepage.
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(1) @IsInt({ each: true }) planIds!: number[];
+  // Empty is allowed: it hides the homepage pricing section.
+  @IsArray() @ArrayMaxSize(100) @IsInt({ each: true }) planIds!: number[];
 }
 
 class LandingPlanDto {
@@ -348,7 +348,7 @@ export class BrandingService {
         features: pres?.features?.length ? pres.features : dbFeatures,
         ctaLabel: pres?.ctaLabel || 'Get started',
         ctaHref: pres?.ctaHref || '/courses',
-        // A lone featured plan has nothing to be "most popular" against.
+        // A lone plan has nothing to be "most popular" against.
         highlight: dbPlans.length > 1 && Boolean(pres?.highlight),
       };
     });
@@ -369,7 +369,7 @@ export class BrandingService {
   async updatePlanSelection(tenantId: number | null, planIds: number[]): Promise<number[]> {
     const ids = [...new Set(planIds)];
     if (ids.length) {
-      // Only an active plan can be featured — an inactive one would leave the homepage table empty.
+      // Only active plans can be shown: an inactive one has nothing to sell.
       const found = await this.raw.plan.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true } });
       const foundIds = new Set(found.map((f) => f.id));
       const missing = ids.filter((id) => !foundIds.has(id));

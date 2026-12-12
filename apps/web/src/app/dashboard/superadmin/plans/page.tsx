@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, CreditCard, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, CreditCard, Globe, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/providers';
 import { SuperAdminShell } from '@/components/superadmin-shell';
@@ -50,6 +50,8 @@ export default function PlansPage() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const [plans, setPlans] = useState<PlanRow[]>([]);
+  // Plan ids shown on the platform homepage; null = never chosen, so every active plan shows.
+  const [shownIds, setShownIds] = useState<number[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<PlanForm>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -61,14 +63,42 @@ export default function PlansPage() {
 
   const load = useCallback(() => {
     setErr(null);
-    return api<PlanRow[]>('/admin/plans')
-      .then(setPlans)
+    return Promise.all([
+      api<PlanRow[]>('/admin/plans'),
+      api<{ planIds: number[] | null }>('/admin/landing/plan-selection'),
+    ])
+      .then(([rows, sel]) => {
+        setPlans(rows);
+        setShownIds(sel.planIds);
+      })
       .catch((e) => {
         setPlans([]);
         setErr(e instanceof ApiError ? `Could not load plans: ${e.message}` : 'Could not load plans');
       })
       .finally(() => setLoading(false));
   }, []);
+
+  const onWebsite = (p: PlanRow) => p.isActive && (shownIds == null || shownIds.includes(p.id));
+
+  const toggleWebsite = async (p: PlanRow) => {
+    setMsg(null); setErr(null); setRowBusy(p.id);
+    const activeIds = plans.filter((x) => x.isActive).map((x) => x.id);
+    const current = (shownIds ?? activeIds).filter((id) => activeIds.includes(id));
+    const wasShown = onWebsite(p);
+    const next = wasShown ? current.filter((id) => id !== p.id) : [...current, p.id];
+    try {
+      const res = await api<{ planIds: number[] }>('/admin/landing/plan-selection', {
+        method: 'PUT',
+        body: JSON.stringify({ planIds: next }),
+      });
+      setShownIds(res.planIds);
+      setMsg(wasShown ? `"${p.name}" is no longer shown on the website.` : `"${p.name}" is now shown on the website.`);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Failed to update the website plans');
+    } finally {
+      setRowBusy(null);
+    }
+  };
 
   useEffect(() => {
     if (authLoading) return;
@@ -89,7 +119,7 @@ export default function PlansPage() {
         body: JSON.stringify({ name: form.name, priceMonthly: toMinor(form.priceMonthly), currency: form.currency }),
       });
       setForm({ ...EMPTY_FORM, currency: form.currency });
-      setMsg('Plan created.');
+      setMsg(shownIds == null ? 'Plan created.' : 'Plan created. Switch on "Show on website" to list it on the homepage.');
       await load();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Failed to create plan');
@@ -167,7 +197,8 @@ export default function PlansPage() {
         What you sell tenants. Prices can be in US dollars or Indian rupees. A Stripe Product/Price is created (or
         updated) automatically when
         <code className="mx-1 rounded bg-line px-1.5 py-0.5 text-xs">STRIPE_SECRET_KEY</code>
-        is configured; without it, plans still work for manual tenant assignment.
+        is configured; without it, plans still work for manual tenant assignment. Switch on &ldquo;Show on
+        website&rdquo; for each plan the platform homepage should list.
       </p>
 
       {err && <p role="alert" className="mt-4 rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{err}</p>}
@@ -188,9 +219,16 @@ export default function PlansPage() {
                 <span className="grid h-11 w-11 place-items-center rounded-xl bg-brand-soft text-brand">
                   <CreditCard className="h-5 w-5" />
                 </span>
-                <span className={`rounded-full px-3 py-1 text-xs font-bold ${p.isActive ? 'bg-green-500/10 text-green-600' : 'bg-slate-500/10 text-slate-500'}`}>
-                  {p.isActive ? 'Active' : 'Inactive'}
-                </span>
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {onWebsite(p) && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-3 py-1 text-xs font-bold text-brand">
+                      <Globe className="h-3 w-3" aria-hidden /> On website
+                    </span>
+                  )}
+                  <span className={`rounded-full px-3 py-1 text-xs font-bold ${p.isActive ? 'bg-green-500/10 text-green-600' : 'bg-slate-500/10 text-slate-500'}`}>
+                    {p.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                </div>
               </div>
 
               {isEditing ? (
@@ -248,6 +286,30 @@ export default function PlansPage() {
                   <p className="text-sm text-muted">
                     {planPrice(p.priceMonthly, p.currency)}/mo · {(p.currency || 'usd').toUpperCase()}
                   </p>
+                  <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
+                    <span>
+                      <span id={`web-${p.id}`} className="block text-sm font-semibold text-ink">Show on website</span>
+                      <span className="block text-xs text-muted">
+                        {p.isActive ? 'Listed in the pricing section of the homepage.' : 'Activate the plan to show it on the website.'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={onWebsite(p)}
+                      aria-labelledby={`web-${p.id}`}
+                      onClick={() => toggleWebsite(p)}
+                      disabled={isBusy || !p.isActive}
+                      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                        onWebsite(p) ? 'bg-brand' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        aria-hidden
+                        className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${onWebsite(p) ? 'translate-x-6' : 'translate-x-1'}`}
+                      />
+                    </button>
+                  </div>
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <button
                       type="button"

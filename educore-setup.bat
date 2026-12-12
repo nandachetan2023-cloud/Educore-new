@@ -447,6 +447,8 @@ echo.
 echo    Superadmin shortcuts:
 echo    Tenants and plans:
 echo      %WEB_ORIGIN%/dashboard/superadmin/tenants
+echo    Plans shown on the homepage ^("Show on website"^):
+echo      %WEB_ORIGIN%/dashboard/superadmin/plans
 echo    White-label logo and favicon:
 echo      %WEB_ORIGIN%/dashboard/superadmin/white-label
 echo.
