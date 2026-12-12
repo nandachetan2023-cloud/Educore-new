@@ -103,22 +103,26 @@ export default function RegisterPage() {
   }
 
   return (
-    <AuthShell>
+    <AuthShell wide>
       <div className="space-y-1">
         <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">Create your account</h1>
-        <p className="text-[15px] leading-relaxed text-muted">Start learning on {branding?.name ?? 'EduCore'} today.</p>
+        <p className="text-[15px] leading-relaxed text-muted">
+          {form.role === 'instructor'
+            ? `Teach on ${branding?.name ?? 'EduCore'}. An admin reviews new instructors before their courses go live.`
+            : `Start learning on ${branding?.name ?? 'EduCore'} today.`}
+        </p>
       </div>
 
-      <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl bg-line p-1" role="tablist" aria-label="Account type">
+      <div className="mt-6 grid grid-cols-2 gap-1 rounded-xl border border-line bg-surface p-1" role="radiogroup" aria-label="Account type">
         {(['student', 'instructor'] as const).map((r) => (
           <button
             key={r}
             type="button"
-            role="tab"
-            aria-selected={form.role === r}
+            role="radio"
+            aria-checked={form.role === r}
             onClick={() => set('role', r)}
-            className={`rounded-lg py-2.5 text-sm font-semibold capitalize transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
-              form.role === r ? 'bg-card text-ink shadow-sm' : 'text-ink/60 hover:text-ink'
+            className={`rounded-lg py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 ${
+              form.role === r ? 'bg-brand text-white shadow-sm' : 'text-ink/70 hover:bg-card hover:text-ink'
             }`}
           >
             {r === 'student' ? 'Learn' : 'Teach'}
@@ -126,8 +130,8 @@ export default function RegisterPage() {
         ))}
       </div>
 
-      <form onSubmit={submit} className="mt-6 space-y-5">
-        <div>
+      <form onSubmit={submit} className="mt-5 grid gap-x-5 gap-y-4 sm:grid-cols-2">
+        <div className="sm:col-span-2">
           <label htmlFor="name" className="label">Full name</label>
           <div className="relative">
             <User className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
@@ -220,7 +224,7 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        <label htmlFor="terms" className="flex cursor-pointer items-start gap-2 text-sm text-muted">
+        <label htmlFor="terms" className="flex cursor-pointer items-start gap-2 text-sm text-muted sm:col-span-2">
           <input
             id="terms"
             type="checkbox"
@@ -232,10 +236,10 @@ export default function RegisterPage() {
           <span>I agree to the Terms of Service and Privacy Policy.</span>
         </label>
 
-        {error && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{error}</p>}
+        {error && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500 sm:col-span-2">{error}</p>}
 
-        <button type="submit" disabled={busy} className="btn-primary w-full rounded-xl py-3.5 text-[15px] disabled:opacity-60">
-          {busy ? 'Creating…' : (<>Create account <ArrowRight className="h-4 w-4" /></>)}
+        <button type="submit" disabled={busy} className="btn-primary w-full rounded-xl py-3.5 text-[15px] disabled:opacity-60 sm:col-span-2">
+          {busy ? 'Creating…' : (<>{form.role === 'instructor' ? 'Create instructor account' : 'Create account'} <ArrowRight className="h-4 w-4" /></>)}
         </button>
       </form>
 
