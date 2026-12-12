@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { api, tokenStore, ApiError } from '@/lib/api';
+import { api, ApiError, uploadFile } from '@/lib/api';
 import { useAuth, useBranding } from '@/lib/providers';
 import { embedSrc, hostedKind, parseQuiz, vimeoEmbedUrl, vimeoId, youtubeId, type QuizQuestion } from '@/lib/media';
 import YouTubePlayer from '@/components/youtube-player';
@@ -505,16 +505,11 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
 
   const uploadLessonFile = async (file: File) => {
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const token = tokenStore.access;
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? '/api'}/uploads`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : undefined, body: fd });
-      if (!res.ok) throw new Error('Upload failed');
-      const data = await res.json();
+      const data = await uploadFile(file);
       patchSelected({ filePath: data.url, storage: 'upload' });
       setToast('File uploaded — click Save lesson to keep it');
-    } catch {
-      setToast('Upload failed');
+    } catch (e) {
+      setToast(e instanceof ApiError ? e.message : 'Upload failed');
     }
   };
 
@@ -991,16 +986,11 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
                         const file = input.files?.[0];
                         if (!file) return;
                         try {
-                          const fd = new FormData();
-                          fd.append('file', file);
-                          const token = tokenStore.access;
-                          const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? '/api'}/uploads`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : undefined, body: fd });
-                          if (!res.ok) throw new Error('Upload failed');
-                          const data = await res.json();
+                          const data = await uploadFile(file);
                           setDetails((d) => ({ ...d, thumbnail: data.url }));
                           setToast('Thumbnail uploaded — remember to save');
-                        } catch {
-                          setToast('Upload failed');
+                        } catch (e) {
+                          setToast(e instanceof ApiError ? e.message : 'Upload failed');
                         }
                         input.value = '';
                       }} />

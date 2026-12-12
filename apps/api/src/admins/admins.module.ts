@@ -68,7 +68,8 @@ export class AdminsService {
   }
 
   async create(dto: CreateAdminDto) {
-    const existing = await this.prisma.admin.findUnique({ where: { email: dto.email } });
+    const email = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.admin.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } });
     if (existing) throw new ConflictException('An admin with this email already exists');
     let tenantId: number | null | undefined = dto.tenantId ?? null;
     if (tenantId != null) {
@@ -86,8 +87,8 @@ export class AdminsService {
     }
     const admin = await this.prisma.admin.create({
       data: {
-        name: dto.name,
-        email: dto.email,
+        name: dto.name.trim(),
+        email,
         password: await argon2.hash(dto.password),
         role: dto.role ?? 'admin',
         tenantId,

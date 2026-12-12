@@ -17,7 +17,9 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
-import { IsEmail, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { randomBytes } from 'crypto';
 import * as argon2 from 'argon2';
 import { PrismaClient } from '@prisma/client';
 import slugify from 'slugify';
@@ -49,13 +51,17 @@ function pctChange(curr: number, prev: number): number {
   return ((curr - prev) / prev) * 100;
 }
 
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+// Admin login matches emails case-insensitively; store them lowercase.
+const normalizeEmail = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
+
 class CreateTenantDto {
-  @IsString() tenantName!: string;
-  @IsString() adminName!: string;
-  @IsEmail() adminEmail!: string;
-  @IsString() @MinLength(8) adminPassword!: string;
+  @Transform(trim) @IsString() @IsNotEmpty({ message: 'Workspace name is required' }) tenantName!: string;
+  @Transform(trim) @IsString() @IsNotEmpty({ message: 'Owner name is required' }) adminName!: string;
+  @Transform(normalizeEmail) @IsEmail({}, { message: 'Enter a valid owner email' }) adminEmail!: string;
+  @IsString() @MinLength(8, { message: 'Owner password must be at least 8 characters' }) adminPassword!: string;
   @IsInt() planId!: number;
-  @IsOptional() @IsString() slug?: string;
+  @Transform(trim) @IsOptional() @IsString() slug?: string;
 }
 
 class UpdateTenantDto {
@@ -97,13 +103,16 @@ export class TenantsService {
   async create(dto: CreateTenantDto) {
     const plan = await this.raw.plan.findUnique({ where: { id: dto.planId } });
     if (!plan) throw new BadRequestException('Unknown plan');
+    if (!plan.isActive) throw new BadRequestException(`The ${plan.name} plan is inactive. Choose an active plan.`);
 
-    const existingAdmin = await this.raw.admin.findUnique({ where: { email: dto.adminEmail } });
+    // Case-insensitive, so Jane@Acme.com can't become a second account next to jane@acme.com.
+    const existingAdmin = await this.raw.admin.findFirst({
+      where: { email: { equals: dto.adminEmail, mode: 'insensitive' } },
+      select: { id: true },
+    });
     if (existingAdmin) throw new ConflictException('An admin with this email already exists');
 
-    const tenantSlug = slug(dto.slug ?? dto.tenantName);
-    const existingSlug = await this.raw.tenant.findUnique({ where: { slug: tenantSlug } });
-    if (existingSlug) throw new ConflictException('A tenant with this slug already exists');
+    const tenantSlug = await this.pickSlug(dto.slug, dto.tenantName);
 
     const passwordHash = await argon2.hash(dto.adminPassword);
 
@@ -125,7 +134,36 @@ export class TenantsService {
       await tx.admin.update({ where: { id: admin.id }, data: { tenantId: tenant.id } });
       await tx.subscription.create({ data: { tenantId: tenant.id, planId: plan.id, status: 'incomplete' } });
       return tx.tenant.findUnique({ where: { id: tenant.id }, include: TENANT_INCLUDE });
+    }).catch((e: { code?: string; meta?: { target?: unknown } }) => {
+      // Two creates racing past the checks above: report the clash, not a 500.
+      if (e?.code === 'P2002') {
+        const target = String(e.meta?.target ?? '');
+        throw new ConflictException(target.includes('email') ? 'An admin with this email already exists' : 'A tenant with this slug already exists');
+      }
+      throw e;
     });
+  }
+
+  /**
+   * An explicit slug must be valid and free (else 400/409). A slug derived
+   * from the name gets a numeric suffix when taken, and a generated one when
+   * the name has no Latin letters (e.g. a Hindi name slugifies to '').
+   */
+  private async pickSlug(explicit: string | undefined, name: string): Promise<string> {
+    if (explicit) {
+      const s = slug(explicit);
+      if (!s) throw new BadRequestException('The slug must contain letters or numbers');
+      if (await this.raw.tenant.findUnique({ where: { slug: s }, select: { id: true } })) {
+        throw new ConflictException('A tenant with this slug already exists');
+      }
+      return s;
+    }
+    const base = slug(name) || `workspace-${randomBytes(3).toString('hex')}`;
+    for (let n = 1; n < 100; n++) {
+      const candidate = n === 1 ? base : `${base}-${n}`;
+      if (!(await this.raw.tenant.findUnique({ where: { slug: candidate }, select: { id: true } }))) return candidate;
+    }
+    return `${base}-${randomBytes(3).toString('hex')}`;
   }
 
   async update(id: number, dto: UpdateTenantDto) {
@@ -133,6 +171,7 @@ export class TenantsService {
 
     const name = dto.tenantName?.trim() || undefined;
     const nextSlug = dto.slug?.trim() ? slug(dto.slug) : undefined;
+    if (dto.slug?.trim() && !nextSlug) throw new BadRequestException('The slug must contain letters or numbers');
 
     if (nextSlug && nextSlug !== tenant.slug) {
       const clash = await this.raw.tenant.findUnique({ where: { slug: nextSlug } });

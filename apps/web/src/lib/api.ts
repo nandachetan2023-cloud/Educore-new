@@ -176,6 +176,33 @@ export async function api<T = unknown>(
   return res.json() as Promise<T>;
 }
 
+/**
+ * Uploads one file to /uploads and returns its public URL. Goes through the
+ * same 401 → refresh → replay path as api(), so an upload still works after
+ * the 15-minute access token has expired on a page left open.
+ */
+export async function uploadFile(file: File): Promise<{ url: string }> {
+  const headers = new Headers();
+  if (tokenStore.access) headers.set('Authorization', `Bearer ${tokenStore.access}`);
+  for (const [k, v] of Object.entries(tenantHeaders())) headers.set(k, v);
+  // A FormData body is re-sendable, so the retry after a refresh works.
+  const body = new FormData();
+  body.append('file', file);
+  const res = await sendWithRetry('/uploads', { method: 'POST', headers, body, cache: 'no-store' });
+  if (!res.ok) {
+    let message = res.status === 413 ? 'File is too large' : 'Upload failed';
+    try {
+      const data = await res.json();
+      const m = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+      if (m) message = m;
+    } catch {
+      /* ignore parse errors */
+    }
+    throw new ApiError(res.status, message);
+  }
+  return res.json() as Promise<{ url: string }>;
+}
+
 /** Fetches a binary endpoint (e.g. a PDF) with auth and triggers a download. */
 export async function downloadFile(path: string, filename: string): Promise<void> {
   const headers = new Headers();

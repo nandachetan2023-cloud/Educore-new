@@ -29,7 +29,7 @@ describe('AuthService', () => {
   beforeEach(async () => {
     prisma = {
       user: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
-      admin: { findUnique: jest.fn() },
+      admin: { findUnique: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
     };
     raw = {
       tenant: { findUnique: jest.fn(), findFirst: jest.fn() },
@@ -250,6 +250,24 @@ describe('AuthService', () => {
       prisma.admin.findUnique.mockResolvedValue(null);
 
       await expect(service.login(dto, Principal.ADMIN)).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('matches the admin email case-insensitively', async () => {
+      prisma.admin.findUnique.mockResolvedValue(null);
+      prisma.admin.findFirst.mockResolvedValue({
+        id: 9,
+        email: 'Admin@Example.com',
+        role: 'admin',
+        tenantId: 7,
+        password: await argon2.hash(dto.password),
+      });
+
+      const result = await service.login(dto, Principal.ADMIN);
+
+      expect(prisma.admin.findFirst).toHaveBeenCalledWith({
+        where: { email: { equals: dto.email, mode: 'insensitive' } },
+      });
+      expect(result.principal).toBe(Principal.ADMIN);
     });
   });
 

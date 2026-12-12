@@ -38,12 +38,29 @@ export default function WhiteLabelPage() {
   // Active DB plans feed the platform homepage pricing table automatically
   // (synced server-side) — there is no manual plan editing here.
   const [dbPlans, setDbPlans] = useState<PlanRow[]>([]);
-  // Plans chosen for the homepage pricing table (null until loaded).
-  const [selected, setSelected] = useState<Set<number> | null>(null);
+  // The one plan featured on the homepage (null = none chosen yet).
+  const [selected, setSelected] = useState<number | null>(null);
+  // Whether a selection is saved at all (none saved = every active plan shows).
+  const [savedIds, setSavedIds] = useState<number[] | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  /** Retries a request a few times, so a briefly unavailable API (restart/deploy) doesn't fail the page. */
+  const withRetry = async <T,>(fn: () => Promise<T>, tries = 4): Promise<T> => {
+    for (let i = 1; ; i++) {
+      try { return await fn(); } catch (e) {
+        if (i >= tries || (e instanceof ApiError && e.status >= 400 && e.status < 500)) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * i));
+      }
+    }
+  };
+
+  const loadBranding = () => {
+    setLoadErr(false);
+    return withRetry(() => api<Branding>('/admin/branding')).then(setForm).catch(() => setLoadErr(true));
+  };
 
   useEffect(() => {
     if (authLoading) return;
@@ -51,25 +68,25 @@ export default function WhiteLabelPage() {
     // Loaded independently: one failing request must never leave the form on
     // blank defaults (saving that would overwrite the real platform branding).
     Promise.all([
-      api<Branding>('/admin/branding').then(setForm).catch(() => setLoadErr(true)),
+      loadBranding(),
       Promise.all([
         api<PlanRow[]>('/admin/plans'),
         api<{ planIds: number[] | null }>('/admin/landing/plan-selection'),
       ]).then(([plans, sel]) => {
         setDbPlans(plans);
-        // No saved selection yet = every active plan is shown.
-        setSelected(new Set(sel.planIds ?? plans.filter((p) => p.isActive).map((p) => p.id)));
+        setSavedIds(sel.planIds);
+        // Pre-select the saved plan only when exactly one active plan is saved.
+        const activeSaved = (sel.planIds ?? []).filter((id) => plans.some((p) => p.id === id && p.isActive));
+        setSelected(activeSaved.length === 1 ? activeSaved[0] : null);
       }).catch(() => {}),
     ]).finally(() => setLoading(false));
   }, [user, authLoading]);
 
   const set = (k: keyof Branding) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
   const activePlans = dbPlans.filter((p) => p.isActive);
-  const togglePlan = (id: number) => setSelected((s) => {
-    const next = new Set(s ?? []);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
+  const shownCount = savedIds == null
+    ? activePlans.length
+    : activePlans.filter((p) => savedIds.includes(p.id)).length;
 
   const save = async () => {
     setBusy(true); setMsg(null); setErr(null);
@@ -78,10 +95,10 @@ export default function WhiteLabelPage() {
         method: 'PUT',
         body: JSON.stringify({ ...form, commissionRate: String(form.commissionRate) }),
       });
-      if (selected) {
+      if (selected != null) {
         await api('/admin/landing/plan-selection', {
           method: 'PUT',
-          body: JSON.stringify({ planIds: activePlans.filter((p) => selected.has(p.id)).map((p) => p.id) }),
+          body: JSON.stringify({ planIds: [selected] }),
         });
       }
       setMsg('Saved. Applying…');
@@ -113,9 +130,10 @@ export default function WhiteLabelPage() {
       </p>
 
       {loadErr && (
-        <p className="mt-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">
-          Couldn&apos;t load the current branding. Reload the page before saving, or the saved brand will be replaced with these blank fields.
-        </p>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-500">
+          <span>Couldn&apos;t load the current branding. The server may be restarting. Saving is turned off until it loads.</span>
+          <button type="button" onClick={loadBranding} className="btn-ghost shrink-0">Retry</button>
+        </div>
       )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_340px]">
@@ -160,14 +178,11 @@ export default function WhiteLabelPage() {
               <div>
                 <h2 className="font-bold">Homepage plans</h2>
                 <p className="mt-1 text-sm text-muted">
-                  Select the plans shown in the &ldquo;Launch your own branded academy&rdquo; pricing table on the
-                  platform homepage. Names, monthly prices and currencies come from each plan. A visitor&apos;s
-                  plan button opens the contact form with that plan filled in. Tenant sites never show this table.
+                  Choose the one plan shown in the &ldquo;Launch your own branded academy&rdquo; section of the
+                  platform homepage. Its name, monthly price and currency come from the plan. A visitor&apos;s
+                  button opens the contact form with that plan filled in. Tenant sites never show this section.
                 </p>
               </div>
-              {selected && activePlans.length > 0 && (
-                <span className="shrink-0 text-sm font-semibold text-muted">{activePlans.filter((p) => selected.has(p.id)).length} of {activePlans.length} selected</span>
-              )}
             </div>
             {activePlans.length === 0 ? (
               <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
@@ -180,17 +195,19 @@ export default function WhiteLabelPage() {
                   {activePlans.map((dp) => (
                     <li key={dp.id}>
                       <label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-line/30">
-                        <input type="checkbox" className="h-4 w-4 accent-brand"
-                          checked={selected?.has(dp.id) ?? false} disabled={!selected}
-                          onChange={() => togglePlan(dp.id)} />
+                        <input type="radio" name="homepage-plan" className="h-4 w-4 accent-brand"
+                          checked={selected === dp.id}
+                          onChange={() => setSelected(dp.id)} />
                         <span className="flex-1 font-semibold text-ink">{dp.name}</span>
                         <span className="text-muted">{planPrice(dp.priceMonthly, dp.currency)}/mo · {dp.currency.toUpperCase()}</span>
                       </label>
                     </li>
                   ))}
                 </ul>
-                {selected && activePlans.every((p) => !selected.has(p.id)) && (
-                  <p className="text-sm text-amber-700">No plans selected — the homepage pricing table will be hidden.</p>
+                {selected == null && (
+                  <p className="text-sm text-amber-700">
+                    No plan chosen yet. The homepage currently shows {shownCount === 1 ? '1 plan' : `${shownCount} plans`}. Pick one and save.
+                  </p>
                 )}
                 <p className="text-xs text-muted">Saved with &ldquo;Save changes&rdquo;.</p>
               </>

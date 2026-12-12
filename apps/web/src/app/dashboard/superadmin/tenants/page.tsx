@@ -89,7 +89,8 @@ export default function TenantsPage() {
       .then(([tenantRows, planRows]) => {
         setTenants(tenantRows);
         setPlans(planRows);
-        setCreateForm((f) => ({ ...f, planId: f.planId || (planRows[0] ? String(planRows[0].id) : '') }));
+        const firstActive = planRows.find((p) => p.isActive);
+        setCreateForm((f) => ({ ...f, planId: f.planId || (firstActive ? String(firstActive.id) : '') }));
       })
       .catch((e) => setErr(e instanceof ApiError ? e.message : 'Could not load workspaces'))
       .finally(() => setLoading(false));
@@ -104,7 +105,8 @@ export default function TenantsPage() {
 
   const openCreate = () => {
     setMsg(null); setErr(null); setCreateErr(null);
-    setCreateForm({ ...EMPTY_CREATE, planId: plans[0] ? String(plans[0].id) : '' });
+    const firstActive = plans.find((p) => p.isActive);
+    setCreateForm({ ...EMPTY_CREATE, planId: firstActive ? String(firstActive.id) : '' });
     setCreateOpen(true);
   };
 
@@ -220,6 +222,9 @@ export default function TenantsPage() {
   };
 
   if (authLoading || loading) return <div className="container-page py-20 text-center text-muted">Loading…</div>;
+
+  // Only active plans can be sold to a new workspace.
+  const activePlans = plans.filter((p) => p.isActive);
 
   const visible = tenants.filter((t) =>
     `${t.name} ${t.slug} ${t.owner.email}`.toLowerCase().includes(query.toLowerCase()),
@@ -358,7 +363,7 @@ export default function TenantsPage() {
                   onChange={(e) => setCreateForm((f) => ({ ...f, tenantName: e.target.value }))} />
               </Field>
               <Field label="Slug (optional)" htmlFor="new-tenant-slug">
-                <input id="new-tenant-slug" className="input" placeholder="acme-academy" value={createForm.slug}
+                <input id="new-tenant-slug" className="input" placeholder="Made from the name if left empty" value={createForm.slug}
                   onChange={(e) => setCreateForm((f) => ({ ...f, slug: e.target.value }))} />
               </Field>
               <Field label="Owner name" htmlFor="new-owner-name">
@@ -376,8 +381,8 @@ export default function TenantsPage() {
               <Field label="Plan" htmlFor="new-tenant-plan">
                 <select id="new-tenant-plan" required className="input" value={createForm.planId}
                   onChange={(e) => setCreateForm((f) => ({ ...f, planId: e.target.value }))}>
-                  {plans.length === 0 && <option value="">No plans available</option>}
-                  {plans.map((p) => (
+                  {activePlans.length === 0 && <option value="">No active plans</option>}
+                  {activePlans.map((p) => (
                     <option key={p.id} value={p.id}>{p.name} — {planPrice(p.priceMonthly, p.currency)}/mo</option>
                   ))}
                 </select>
@@ -389,7 +394,7 @@ export default function TenantsPage() {
               busyLabel="Creating…"
               submitLabel="Create tenant"
               onCancel={() => setCreateOpen(false)}
-              disabled={plans.length === 0}
+              disabled={activePlans.length === 0}
             />
           </form>
         </Modal>
@@ -411,7 +416,7 @@ export default function TenantsPage() {
                 <select id="edit-tenant-plan" className="input" value={editForm.planId}
                   onChange={(e) => setEditForm((f) => ({ ...f, planId: e.target.value }))}>
                   {editForm.planId === '' && <option value="">No plan</option>}
-                  {plans.map((p) => (
+                  {plans.filter((p) => p.isActive || String(p.id) === editForm.planId).map((p) => (
                     <option key={p.id} value={p.id}>{p.name} — {planPrice(p.priceMonthly, p.currency)}/mo</option>
                   ))}
                 </select>

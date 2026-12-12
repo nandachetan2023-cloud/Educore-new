@@ -189,11 +189,19 @@ export default function HomePage() {
               </h2>
               <p className="mt-2 pb-8 text-muted">
                 Your own site, logo and domain on {brandName}, with the course builder, payments and
-                learner management included. Pick a plan and our team will set up your workspace.
+                learner management included. {plans.length === 1 ? 'Get in touch' : 'Pick a plan'} and our team will set up your workspace.
               </p>
             </div>
 
-            <div className="mt-6 grid gap-6 md:grid-cols-3">
+            <div
+              className={`mt-6 grid gap-6 ${
+                plans.length === 1
+                  ? 'mx-auto max-w-md'
+                  : plans.length === 2
+                    ? 'mx-auto max-w-3xl md:grid-cols-2'
+                    : 'md:grid-cols-3'
+              }`}
+            >
               {plans.map((plan) => (
                 <div
                   key={plan.name}

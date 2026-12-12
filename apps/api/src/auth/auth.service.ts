@@ -134,7 +134,12 @@ export class AuthService {
 
   // ── Admin login (Admin table; Admin.email stays globally unique) ──
   async login(dto: LoginDto, principal: Principal.ADMIN) {
-    const account = await this.prisma.admin.findUnique({ where: { email: dto.email } });
+    // Exact match first; then case-insensitive, so an owner created as
+    // Jane@Acme.com can sign in typing jane@acme.com (and vice versa).
+    const email = dto.email.trim();
+    const account =
+      (await this.prisma.admin.findUnique({ where: { email } })) ??
+      (await this.prisma.admin.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } }));
 
     if (!account || !(await argon2.verify(account.password, dto.password))) {
       await this.audit.log({ action: 'auth.login_failed', entity: 'admin', meta: { email: dto.email } });
@@ -240,7 +245,7 @@ export class AuthService {
 
     if (role === 'admin') {
       const admin = await this.raw.admin.findFirst({
-        where: { email },
+        where: { email: { equals: email.trim(), mode: 'insensitive' } },
         select: { id: true, email: true, name: true },
       });
       // Always return ok so the endpoint can't be used to enumerate accounts.

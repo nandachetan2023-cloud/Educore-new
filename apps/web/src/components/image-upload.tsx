@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { tokenStore, ApiError, API_BASE } from '@/lib/api';
+import { ApiError, uploadFile } from '@/lib/api';
 
 /** Uploads a file via multipart to /uploads and returns the public URL. */
 export function ImageUpload({ value, onChange, label = 'Image' }: { value?: string; onChange: (url: string) => void; label?: string }) {
@@ -12,15 +12,7 @@ export function ImageUpload({ value, onChange, label = 'Image' }: { value?: stri
     setBusy(true);
     setErr(null);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await fetch(`${API_BASE}/uploads`, {
-        method: 'POST',
-        headers: tokenStore.access ? { Authorization: `Bearer ${tokenStore.access}` } : undefined,
-        body: fd,
-      });
-      if (!res.ok) throw new ApiError(res.status, 'Upload failed');
-      const data = await res.json();
+      const data = await uploadFile(file);
       onChange(data.url);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Upload failed');
