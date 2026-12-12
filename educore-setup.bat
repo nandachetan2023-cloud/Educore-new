@@ -109,6 +109,11 @@ if not exist "%ROOT%\.env" (
   echo  Root .env exists - skipping.
   call :configure_origins
 )
+:: An existing .env is never replaced, so settings that a code update added to
+:: .env.example would stay missing. Copy those in (values already set are kept).
+if exist "%CHECK%" (
+  for /f "delims=" %%L in ('node "%CHECK%" env --fix 2^>nul') do echo  Settings: %%L
+)
 echo.
 
 :: ──────────────────────────────────────────────

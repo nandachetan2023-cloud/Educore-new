@@ -67,6 +67,7 @@ if exist "%ROOT%\.env" if exist "%API%\.env" (
   )
 )
 for %%K in (DATABASE_URL JWT_ACCESS_SECRET JWT_REFRESH_SECRET API_URL WEB_URL) do call :checkkey %%K
+call :fresh env "new settings"
 set "API_ORIGIN=http://localhost:4000"
 set "WEB_ORIGIN=http://localhost:3004"
 call :readkey API_URL

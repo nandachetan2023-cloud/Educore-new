@@ -99,3 +99,31 @@
 
 ### Verification
 - API and web `tsc --noEmit`, `nest build`, `next build`, and course/admin Jest suites (9 tests) all pass.
+
+## 2026-12-09
+
+### White label: homepage plans
+- Super admin chooses which plan the homepage shows, on the White label page (replaces the "Manage plans" link). Stored as the platform setting `landing.planIds`; `GET/PUT /admin/landing/plan-selection` (super admin only).
+- Homepage plan grid adapts to the number of plans; plan buttons lead to `/contact?plan=`.
+- White label page reports a failed load with a Retry button instead of showing blank fields that would overwrite the saved brand on save.
+
+## 2026-12-12
+
+### White label, uploads and tenant creation
+- Homepage shows exactly one plan: the White label page uses a single choice, and the API accepts one active plan id only (400 for unknown or inactive plans).
+- Uploads failed once the 15-minute access token expired. New `uploadFile()` in `lib/api.ts` refreshes the token and retries, with clear errors (e.g. "File is too large"); used by image upload, lesson files and course thumbnails.
+- Tenant creation: names and emails are trimmed, emails lowercased and checked for duplicates case-insensitively, only active plans can be chosen, slugs are validated (an auto-made slug gets `-2`, `-3`... when taken), and a clash returns 409 instead of a server error.
+- Admin login and forgot-password match the email case-insensitively; new admins are saved with a lowercased email. Auth test added.
+
+### Setup and diagnostics scripts
+- New `scripts/setup-check.cjs`: one-line status checks for dependencies, Prisma client, API build, Web build, database tables and `.env` settings.
+- `educore-setup.bat`: re-running after a code update now reinstalls changed dependencies, regenerates a stale Prisma client, rebuilds only the outdated app, and stops servers still running on ports 4000/3004 so the new code is served.
+- `educore-setup.bat` now copies settings that an update added to `.env.example` into an existing `.env` with their default values (existing values are kept; settings with no default, such as payment keys, are only listed).
+- `educore-diag.bat`: read-only nine-part report (versions, settings without showing values, database, schema, dependencies, builds, ports, API health, website). Fixed the API health check that always reported OK.
+
+### Sign-up page
+- Fields in two columns (Full name across, then Email and Phone, then Password and Confirm), so the whole form fits on one laptop screen.
+- The side picture starts folded into a narrow strip and slides open sideways on click; hidden on phones, where fields stack in one column.
+- Learn/Teach toggle at the top with a clearly filled selected state; Teach changes the subtitle (admin review of new instructors) and the button to "Create instructor account".
+- Login, forgot-password and reset-password keep the original two-panel layout.
+- Verified in Chrome: sign-up as Teach saves a pending instructor and opens the instructor dashboard; sign-up as Learn saves a student and opens the student dashboard (test accounts removed).

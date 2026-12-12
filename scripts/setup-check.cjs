@@ -12,6 +12,8 @@
  *   api      apps/api/dist is newer than every API source file
  *   web      apps/web/.next build is newer than every Web source file
  *   db       database tables match schema.prisma (read-only comparison)
+ *   env      every setting in .env.example is in .env (names only, values never printed);
+ *            `env --fix` appends the missing ones that have a default in .env.example
  *
  * Without these, re-running setup after updating the code skipped install,
  * generate and build because the OLD outputs existed, so the old code kept
@@ -171,7 +173,61 @@ const checks = {
     const why = `${r.stderr || r.stdout || ''}`.split('\n').map((l) => l.trim()).filter(Boolean).pop() || 'unknown error';
     return { ok: false, code: 2, msg: `cannot check - ${why.slice(0, 120)}` };
   },
+
+  // A code update can add settings to .env.example, but an existing .env is never
+  // replaced, so they would stay missing. Keys whose example value is blank (secrets,
+  // optional integrations) are only reported: a blank line would override code defaults.
+  env(fix) {
+    const envFile = path.join(ROOT, '.env');
+    const example = readEnvLines(path.join(ROOT, '.env.example'));
+    if (!example.length) return { ok: true, msg: 'no .env.example to compare' };
+    if (!fs.existsSync(envFile)) return { ok: false, msg: 'MISSING - .env does not exist' };
+    const have = readEnv(envFile);
+    const missing = example.filter((e) => !(e.key in have));
+    if (!missing.length) return { ok: true, msg: 'all settings from .env.example are present' };
+    const withDefault = missing.filter((e) => e.value !== '');
+    const blank = missing.filter((e) => e.value === '').map((e) => e.key);
+    const optional = blank.length ? ` (optional, not set: ${blank.join(', ')})` : '';
+    if (!fix) {
+      if (!withDefault.length) return { ok: true, msg: `all required settings are present${optional}` };
+      return { ok: false, msg: `OUT OF DATE - not in .env: ${withDefault.map((e) => e.key).join(', ')}${optional}` };
+    }
+    if (withDefault.length) {
+      const text = fs.readFileSync(envFile, 'utf8');
+      const eol = text.includes('\r\n') ? '\r\n' : '\n';
+      const block = ['# Added from .env.example by educore-setup.bat', ...withDefault.flatMap((e) => [...e.comments, e.line])];
+      fs.writeFileSync(envFile, text.replace(/(\r?\n)*$/, '') + eol + eol + block.join(eol) + eol);
+    }
+    const parts = [];
+    if (withDefault.length) parts.push(`added ${withDefault.map((e) => e.key).join(', ')} with their default values`);
+    if (blank.length) parts.push(`not set (fill in only if you use them): ${blank.join(', ')}`);
+    return { ok: true, msg: parts.join('; ') };
+  },
 };
+
+/** KEY=VALUE lines of an env file, each with the comment lines just above it. */
+function readEnvLines(file) {
+  let text = '';
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const out = [];
+  let comments = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (m) {
+      out.push({ key: m[1], value: m[2].replace(/^(['"])(.*)\1$/, '$2'), line: line.trim(), comments });
+      comments = [];
+    } else if (/^\s*#/.test(line)) {
+      comments.push(line.trim());
+    } else {
+      comments = [];
+    }
+  }
+  return out;
+}
 
 /** Minimal KEY=VALUE reader (quotes stripped); values are never printed. */
 function readEnv(file) {
@@ -196,7 +252,7 @@ if (!checks[name]) {
 }
 let result;
 try {
-  result = checks[name]();
+  result = checks[name](process.argv[3] === '--fix');
 } catch (e) {
   result = { ok: false, code: 2, msg: `cannot check - ${e.message}` };
 }
