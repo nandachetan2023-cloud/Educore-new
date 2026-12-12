@@ -277,7 +277,7 @@ export default function SuperadminOverview() {
             <Palette className="h-7 w-7 text-white/70" />
             <h2 className="mt-4 text-xl font-bold">White-label control</h2>
             <p className="mt-2 text-sm leading-6 text-white/75">
-              Set any workspace's brand, domain, and pricing mix from its detail page.
+              Set any workspace&apos;s brand, domain, and pricing mix from its detail page.
             </p>
             <Link
               href="/dashboard/superadmin/tenants"

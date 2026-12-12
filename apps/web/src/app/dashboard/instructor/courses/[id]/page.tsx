@@ -1285,7 +1285,7 @@ export default function CourseStudioPage({ params }: { params: { id: string } })
                     <div>
                       <label htmlFor="duration">Duration</label>
                       <input id="duration" className="field" placeholder="e.g. 8:20" value={selected.duration} onChange={(e) => patchSelected({ duration: e.target.value })} />
-                      <p className="muted-note" style={{ marginTop: 10 }}>Learner access: this lesson is {selected.isPreview ? 'FREE for everyone' : 'only visible to enrolled learners'}. Toggle "Free preview" in the Content tab to change it.</p>
+                      <p className="muted-note" style={{ marginTop: 10 }}>Learner access: this lesson is {selected.isPreview ? 'FREE for everyone' : 'only visible to enrolled learners'}. Toggle &quot;Free preview&quot; in the Content tab to change it.</p>
                     </div>
                   )}
 

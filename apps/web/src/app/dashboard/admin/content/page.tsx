@@ -296,7 +296,7 @@ function HomeEditor() {
       {/* Stats / counters */}
       <section className="card p-6">
         <h2 className="font-bold">Stats band</h2>
-        <p className="mt-0.5 text-sm text-muted">Big numbers shown in the colored band (e.g. "200K+ Students").</p>
+        <p className="mt-0.5 text-sm text-muted">Big numbers shown in the colored band (e.g. &quot;200K+ Students&quot;).</p>
         <div className="mt-4 divide-y divide-line">
           {counters.map((c) => (
             <div key={c.id} className="flex items-center justify-between py-2.5 text-sm">
@@ -315,7 +315,7 @@ function HomeEditor() {
       {/* Features */}
       <section className="card p-6">
         <h2 className="font-bold">Why us — feature cards</h2>
-        <p className="mt-0.5 text-sm text-muted">Shown in the "Everything you need to succeed" section.</p>
+        <p className="mt-0.5 text-sm text-muted">Shown in the &quot;Everything you need to succeed&quot; section.</p>
         <div className="mt-4 divide-y divide-line">
           {features.map((f) => (
             <div key={f.id} className="flex items-center justify-between py-2.5 text-sm">
@@ -335,11 +335,11 @@ function HomeEditor() {
       {/* Testimonials */}
       <section className="card p-6">
         <h2 className="font-bold">Student testimonials</h2>
-        <p className="mt-0.5 text-sm text-muted">Reviews shown in the "What our students say" section.</p>
+        <p className="mt-0.5 text-sm text-muted">Reviews shown in the &quot;What our students say&quot; section.</p>
         <div className="mt-4 divide-y divide-line">
           {testimonials.map((t) => (
             <div key={t.id} className="flex items-center justify-between py-2.5 text-sm">
-              <span><b>{t.name}</b> — "{t.comment?.slice(0, 60)}{(t.comment?.length ?? 0) > 60 ? '…' : ''}"</span>
+              <span><b>{t.name}</b> — &quot;{t.comment?.slice(0, 60)}{(t.comment?.length ?? 0) > 60 ? '…' : ''}&quot;</span>
               <button onClick={() => delTestimonial(t.id)} className="text-red-500 hover:underline">Delete</button>
             </div>
           ))}

@@ -128,7 +128,7 @@ export default function ContactPage() {
                 </svg>
               </div>
               <h2 className="text-xl font-bold">Message sent!</h2>
-              <p className="text-muted">Thanks for reaching out. We'll get back to you within 24–48 hours.</p>
+              <p className="text-muted">Thanks for reaching out. We&apos;ll get back to you within 24–48 hours.</p>
               <button
                 onClick={() => { setSent(false); setForm({ name: '', email: '', subject: '', message: '' }); }}
                 className="btn-ghost mt-2 text-sm"
@@ -217,7 +217,7 @@ export default function ContactPage() {
                 </div>
               </div>
               <div className="p-5">
-                <p className="text-sm font-medium">We're here to help</p>
+                <p className="text-sm font-medium">We&apos;re here to help</p>
                 <p className="mt-1 text-sm text-muted">Our support team responds within 24 hours on business days.</p>
               </div>
             </div>

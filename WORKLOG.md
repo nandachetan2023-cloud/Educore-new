@@ -135,3 +135,12 @@
 - Deleting a plan removes it from the homepage list; the demo seed clears the list because it recreates plans with new ids (otherwise the homepage pricing section would vanish after a re-seed).
 - Same setting and endpoint as before (`landing.planIds`, `PUT /admin/landing/plan-selection`), now accepting any number of active plan ids.
 - Verified in Chrome as super admin: switching Starter and Pro on showed all three plans on the homepage, switching Pro off removed it, and the switches kept their state after reload.
+
+## 2026-12-13
+
+### Production build: Next.js lint rules
+- `next build` failed on a fresh machine with "Definition for rule 'react-hooks/exhaustive-deps' was not found" (and `@next/next/no-img-element`) in the YouTube player: the web app's ESLint config never loaded the Next.js rule set, so rule names in `eslint-disable` comments were unknown ("The Next.js plugin was not detected" warning).
+- `apps/web/.eslintrc.json` now extends `next/core-web-vitals` (Next.js + React Hooks rules; packages were already installed). The player's comments are kept and now mean something.
+- The newly checked rules found 26 straight `'`/`"` characters in page text (`react/no-unescaped-entities`, a build error); escaped as `&apos;`/`&quot;` in 11 pages, so the text looks the same.
+- 62 warnings remain (missing hook dependencies, `<img>` instead of `next/image`); they don't stop the build.
+- Verified: lint 0 errors, `tsc` clean, `npm run build` succeeds.

@@ -318,7 +318,7 @@ export default function TenantDetailPage() {
           <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><Globe className="h-5 w-5 text-brand" /> Custom domain</h2>
           <span className={`rounded-full px-3 py-1 text-xs font-bold ${DOMAIN_STATUS_STYLE[domainStatus]}`}>{DOMAIN_STATUS_LABEL[domainStatus]}</span>
         </div>
-        <p className="mt-1 text-sm text-muted">Serve this tenant's site on its own domain instead of the shared platform URL.</p>
+        <p className="mt-1 text-sm text-muted">Serve this tenant&apos;s site on its own domain instead of the shared platform URL.</p>
 
         {(domainStatus === 'pending' || domainStatus === 'failed') && domain?.customDomain && (
           <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700">
@@ -347,7 +347,7 @@ export default function TenantDetailPage() {
         {domain?.verificationRecord && domainStatus !== 'verified' && (
           <div className="mt-5 space-y-3 border-t border-line pt-5">
             <p className="text-sm text-muted">
-              Add this TXT record at the domain's DNS provider, then verify. DNS changes can take anywhere from a
+              Add this TXT record at the domain&apos;s DNS provider, then verify. DNS changes can take anywhere from a
               few minutes to a few hours to propagate.
             </p>
             <DnsField label="Type" value={domain.verificationRecord.type} onCopy={copy} />
@@ -361,7 +361,7 @@ export default function TenantDetailPage() {
 
         {domainStatus === 'verified' && (
           <p className="mt-5 border-t border-line pt-5 text-sm text-muted">
-            Ownership verified. Point <strong>{domain?.customDomain}</strong>'s A/CNAME record at your hosting to
+            Ownership verified. Point <strong>{domain?.customDomain}</strong>&apos;s A/CNAME record at your hosting to
             start serving traffic there — TLS/SSL setup is a separate infrastructure step, not handled here.
           </p>
         )}
@@ -369,7 +369,7 @@ export default function TenantDetailPage() {
 
       <div className="mt-6 rounded-2xl border border-line bg-card p-6 shadow-sm sm:p-8">
         <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><Palette className="h-5 w-5 text-brand" /> White label — admin branding</h2>
-        <p className="mt-1 text-sm text-muted">This tenant admin's brand identity: name, logo, colors, currency and commission. Same settings the admin sees under White label.</p>
+        <p className="mt-1 text-sm text-muted">This tenant admin&apos;s brand identity: name, logo, colors, currency and commission. Same settings the admin sees under White label.</p>
 
         {brandMsg && <p className="mt-4 rounded-xl bg-green-500/10 px-4 py-2.5 text-sm text-green-600">{brandMsg}</p>}
         {brandErr && <p className="mt-4 rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{brandErr}</p>}
@@ -430,7 +430,7 @@ export default function TenantDetailPage() {
       <div className="mt-6 rounded-2xl border border-line bg-card p-6 shadow-sm sm:p-8">
         <h2 className="text-lg font-bold text-ink">Access</h2>
         <p className="mt-1 text-sm leading-relaxed text-muted">
-          Suspending immediately blocks this tenant's admin, instructors, and students from logging in or using
+          Suspending immediately blocks this tenant&apos;s admin, instructors, and students from logging in or using
           already-issued sessions — enforced on every request, not just at login.
         </p>
         <div className="mt-4 flex flex-wrap gap-3">

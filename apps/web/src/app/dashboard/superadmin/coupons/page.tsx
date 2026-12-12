@@ -536,7 +536,7 @@ function CouponEditor({
           <section className="card space-y-4 border-brand/40 bg-brand-soft/30 p-6">
             <h2 className="font-bold">Grant access</h2>
             <p className="-mt-2 text-sm text-muted">
-              Only Super Admin creates coupons. Choose which workspaces' users can redeem this code at checkout.
+              Only Super Admin creates coupons. Choose which workspaces&apos; users can redeem this code at checkout.
             </p>
             <div className="flex flex-wrap gap-2">
               <button

@@ -432,7 +432,7 @@ export default function TenantsPage() {
         <Modal title="Delete tenant" onClose={() => setDeleteTarget(null)}>
           <p className="text-sm leading-relaxed text-muted">
             Delete <strong className="text-ink">{deleteTarget.name}</strong>? This removes the workspace and its
-            subscription permanently. Tenants with users, courses, or orders can't be deleted — suspend them instead.
+            subscription permanently. Tenants with users, courses, or orders can&apos;t be deleted — suspend them instead.
           </p>
           {deleteErr && <p className="mt-4 rounded-xl bg-red-500/10 px-4 py-2.5 text-sm text-red-500">{deleteErr}</p>}
           <div className="mt-5 flex flex-wrap justify-end gap-3">

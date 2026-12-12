@@ -147,7 +147,7 @@ export default function BillingPage() {
                   {busy ? 'Starting…' : 'Pay with Test Payment'}
                 </button>
               ) : (
-                <p className="text-sm text-muted">This plan isn't set up for online billing yet — contact the platform operator.</p>
+                <p className="text-sm text-muted">This plan isn&apos;t set up for online billing yet — contact the platform operator.</p>
               )}
             </div>
           </>

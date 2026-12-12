@@ -462,7 +462,7 @@ export default function HomePage() {
             Learning That Truly Adapts to Your Lifestyle
           </h2>
           <p className="mt-4 leading-relaxed text-muted">
-            Whether you're looking to jumpstart a new career, level up in your current role, or simply
+            Whether you&apos;re looking to jumpstart a new career, level up in your current role, or simply
             explore a passion, our platform provides the tools and flexibility you need.
           </p>
           <ul className="mt-6 space-y-3.5">
@@ -507,7 +507,7 @@ export default function HomePage() {
                       {t.headline && <div className="text-xs text-muted">{t.headline}</div>}
                     </div>
                   </div>
-                  <p className="mt-4 flex-1 text-[15px] italic leading-relaxed text-ink/70">"{t.comment}"</p>
+                  <p className="mt-4 flex-1 text-[15px] italic leading-relaxed text-ink/70">&quot;{t.comment}&quot;</p>
                   <div className="mt-5 flex gap-0.5">
                     {Array.from({ length: 5 }).map((_, i) => (
                       <Star key={i} className={`h-4 w-4 ${i < (t.rating ?? 5) ? 'fill-green-500 text-green-500' : 'fill-line text-line'}`} />

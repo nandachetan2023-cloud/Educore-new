@@ -162,7 +162,7 @@ export default function CourseDetailPage({ params }: { params: { slug: string } 
         <div className="min-w-0">
           {/* What you'll learn */}
           <section className="rounded-2xl border border-line bg-card p-6 shadow-sm sm:p-8">
-            <h2 className="text-xl font-bold text-ink">What you'll learn</h2>
+            <h2 className="text-xl font-bold text-ink">What you&apos;ll learn</h2>
             <ul className="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-2">
               {(desc
                 ? desc.split('. ').slice(0, 6).map((s) => s.trim()).filter(Boolean)

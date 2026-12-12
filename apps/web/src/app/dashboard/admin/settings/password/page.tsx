@@ -94,7 +94,7 @@ export default function AdminPasswordPage() {
           </form>
 
           <p className="mt-6 rounded-2xl border border-[#EAE6DB] bg-[#FAF8F2] p-5 text-sm text-muted">
-            <strong className="text-ink">Locked out?</strong> Admins and learners can both use “Forgot password” on the sign-in screen — the reset link works for both account types. A tenant admin can also reset a learner's password from
+            <strong className="text-ink">Locked out?</strong> Admins and learners can both use “Forgot password” on the sign-in screen — the reset link works for both account types. A tenant admin can also reset a learner&apos;s password from
             {' '}<Link href="/dashboard/admin/users" className="text-brand hover:underline">Users &amp; Directory</Link>.
           </p>
         </div>
