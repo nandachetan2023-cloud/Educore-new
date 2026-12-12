@@ -137,8 +137,10 @@ The seed creates:
 
 | File | What it does |
 |------|-------------|
-| `educore-setup.bat` | Installs prerequisites, sets up the DB, builds both apps and starts them |
-| `educore-diag.bat` | Prints a health report (versions, env files, ports, API health) |
+| `educore-setup.bat` | Installs prerequisites, sets up the DB, builds both apps and starts them. Re-run it after updating the code: it reinstalls changed dependencies, regenerates Prisma, rebuilds whatever is older than its source, and restarts servers still running from an earlier start |
+| `educore-diag.bat` | Read-only health report: code version, required `.env` settings (values hidden), database reachability and schema, dependency/Prisma/build freshness, ports, API health and the website |
+
+Both use `scripts/setup-check.cjs` to decide what is out of date.
 
 ### Option B — Manual (two terminals)
 

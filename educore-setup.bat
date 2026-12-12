@@ -14,6 +14,9 @@ set "ROOT=%ROOT:~0,-1%"
 set "API=%ROOT%\apps\api"
 set "WEB=%ROOT%\apps\web"
 set "PRISMA=%ROOT%\node_modules\.bin\prisma.cmd"
+:: Freshness checker (dependencies, Prisma client, builds). Packages that
+:: predate it simply fall back to "present = up to date".
+set "CHECK=%ROOT%\scripts\setup-check.cjs"
 
 :: Deployment origin. Defaults to localhost (single-machine install).
 :: :configure_origins (called in step 2) switches these to the server's
@@ -29,8 +32,10 @@ echo  =====================================================
 echo    EduCore - Automated Setup ^& Launch
 echo    Installs Node.js + PostgreSQL if missing, prepares
 echo    the DB and starts API (:4000^) + Web (:3004^).
-echo    Steps already done by this package (dependencies,
-echo    Prisma client, builds, seed^) are skipped automatically.
+echo    Steps already done (dependencies, Prisma client,
+echo    builds, seed^) are skipped while they are up to date.
+echo    After updating the code, just re-run this script:
+echo    changed dependencies, schema and source are rebuilt.
 echo  =====================================================
 echo.
 
@@ -156,17 +161,15 @@ echo.
 :: STEP 5 - Install all dependencies (npm workspaces)
 :: ──────────────────────────────────────────────
 echo [5/10] Checking dependencies...
-if exist "%ROOT%\node_modules\.bin\prisma.cmd" (
-  if exist "%ROOT%\node_modules\@nestjs\cli\bin\nest.js" (
-    if exist "%ROOT%\apps\web\node_modules\next\dist\bin\next" (
-      if exist "%ROOT%\node_modules\ts-node" (
-        echo  node_modules are already bundled with this package -
-        echo  skipping npm install.
-        echo.
-        goto :deps_done
-      )
-    )
+set "DEPS_PRESENT=0"
+if exist "%ROOT%\node_modules\.bin\prisma.cmd" if exist "%ROOT%\node_modules\@nestjs\cli\bin\nest.js" if exist "%ROOT%\apps\web\node_modules\next\dist\bin\next" if exist "%ROOT%\node_modules\ts-node" set "DEPS_PRESENT=1"
+if "%DEPS_PRESENT%"=="1" (
+  call :freshness deps
+  if "!FRESH!"=="1" (
+    echo  Dependencies are installed and up to date - skipping npm install.
+    goto :deps_done
   )
+  echo  Dependencies changed since the last install: !FRESH_MSG!
 )
 echo  Installing dependencies (npm install - this takes a few minutes^)...
 cd /d "%ROOT%"
@@ -200,10 +203,14 @@ cd /d "%API%"
 :: so constructing does not touch the database).
 call node -e "new (require('@prisma/client').PrismaClient)()" >nul 2>&1
 if not errorlevel 1 (
-  echo  Prisma client is already bundled with this package -
-  echo  skipping generate.
-  echo.
-  goto :prisma_done
+  rem A client generated from an OLDER schema.prisma also constructs fine,
+  rem so compare it with the current schema before skipping.
+  call :freshness prisma
+  if "!FRESH!"=="1" (
+    echo  Prisma client is generated and matches the schema - skipping generate.
+    goto :prisma_done
+  )
+  echo  Prisma client is out of date: !FRESH_MSG!
 )
 :: Kill stray node processes first: a running API locks
 :: the Prisma engine DLL and generate would fail with EPERM.
@@ -309,14 +316,37 @@ echo.
 :: STEP 9 - Build API + Web
 :: ──────────────────────────────────────────────
 echo [9/10] Checking build outputs...
-if exist "%ROOT%\apps\api\dist\src\main.js" (
-  if exist "%ROOT%\apps\web\.next\BUILD_ID" (
-    echo  Prebuilt API and Web bundles found - skipping build.
-    echo.
-    goto :build_done
+:: A build is redone when it is missing OR older than its source code -
+:: otherwise updated code would never be built and the old version would
+:: keep running.
+set "NEED_API=0"
+set "NEED_WEB=0"
+if not exist "%ROOT%\apps\api\dist\src\main.js" (
+  set "NEED_API=1"
+) else (
+  call :freshness api
+  if "!FRESH!"=="0" (
+    set "NEED_API=1"
+    echo  API build: !FRESH_MSG!
   )
 )
-if not exist "%ROOT%\apps\api\dist\src\main.js" (
+if not exist "%ROOT%\apps\web\.next\BUILD_ID" (
+  set "NEED_WEB=1"
+) else (
+  call :freshness web
+  if "!FRESH!"=="0" (
+    set "NEED_WEB=1"
+    echo  Web build: !FRESH_MSG!
+  )
+)
+if "%NEED_API%%NEED_WEB%"=="00" (
+  echo  API and Web builds are up to date - skipping build.
+  echo.
+  goto :build_done
+)
+:: A running server keeps serving the old build and locks .next - stop it.
+call :stop_servers
+if "%NEED_API%"=="1" (
   echo  Building API...
   cd /d "%ROOT%"
   call npm run build --workspace=@educore/api
@@ -327,7 +357,7 @@ if not exist "%ROOT%\apps\api\dist\src\main.js" (
   )
   echo  API built.
 )
-if not exist "%ROOT%\apps\web\.next\BUILD_ID" (
+if "%NEED_WEB%"=="1" (
   echo  Building Web ^(this may take 1-2 minutes^)...
   cd /d "%ROOT%"
   call npm run build --workspace=@educore/web
@@ -346,6 +376,9 @@ echo.
 :: ──────────────────────────────────────────────
 echo [10/10] Starting servers...
 echo.
+:: Servers left running from an earlier start would hold ports 4000/3004,
+:: so the new ones would fail to start and the OLD code would keep serving.
+call :stop_servers
 if "%SERVER_MODE%"=="1" call :open_firewall
 start "EduCore API  :4000" /d "%ROOT%" cmd /k "npm run start:api"
 timeout /t 6 /nobreak >nul
@@ -414,8 +447,36 @@ echo      %WEB_ORIGIN%/dashboard/superadmin/white-label
 echo.
 echo    Both servers are open in separate windows.
 echo    Close those windows to stop the servers.
+echo    Something not working? Run educore-diag.bat and send
+echo    its report.
 echo.
 pause
+exit /b 0
+
+:: ══════════════════════════════════════════════════════
+:: Subroutine: run one freshness check (deps / prisma /
+:: api / web) from scripts\setup-check.cjs.
+:: Sets FRESH=1 (up to date) or 0 (redo the step) and
+:: FRESH_MSG to the reason. Without the checker (older
+:: package) everything present counts as up to date.
+:: ══════════════════════════════════════════════════════
+:freshness
+set "FRESH=1"
+set "FRESH_MSG="
+if not exist "%CHECK%" exit /b 0
+node "%CHECK%" %1 > "%TEMP%\educore_check.txt" 2>nul
+if errorlevel 1 set "FRESH=0"
+set /p FRESH_MSG=<"%TEMP%\educore_check.txt"
+del "%TEMP%\educore_check.txt" >nul 2>&1
+exit /b 0
+
+:: ══════════════════════════════════════════════════════
+:: Subroutine: stop EduCore servers still listening on
+:: ports 4000 (API) and 3004 (Web) from an earlier start.
+:: ══════════════════════════════════════════════════════
+:stop_servers
+powershell -NoProfile -NonInteractive -Command "$ids = foreach($port in 4000,3004){ Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess }; $ids = $ids | Where-Object { $_ -gt 0 } | Sort-Object -Unique; foreach($id in $ids){ Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }; if($ids){ Write-Host ('  Stopped ' + @($ids).Count + ' server process(es) still running on port 4000/3004.') }"
+if not errorlevel 1 timeout /t 2 /nobreak >nul
 exit /b 0
 
 :: ══════════════════════════════════════════════════════
